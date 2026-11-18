@@ -123,6 +123,7 @@ public class IncidentDto {
         private double confidence;
         private List<String> evidenceReferences;
         private String explanation;
+        private String modelUsed = "ollama/qwen2.5-coder:7b";
 
         public DiagnosisDetail() {}
         public DiagnosisDetail(String category, String summary, double confidence, List<String> evidenceReferences, String explanation) {
@@ -131,6 +132,16 @@ public class IncidentDto {
             this.confidence = confidence;
             this.evidenceReferences = evidenceReferences;
             this.explanation = explanation;
+            this.modelUsed = "ollama/qwen2.5-coder:7b";
+        }
+
+        public DiagnosisDetail(String category, String summary, double confidence, List<String> evidenceReferences, String explanation, String modelUsed) {
+            this.category = category;
+            this.summary = summary;
+            this.confidence = confidence;
+            this.evidenceReferences = evidenceReferences;
+            this.explanation = explanation;
+            this.modelUsed = modelUsed != null ? modelUsed : "ollama/qwen2.5-coder:7b";
         }
 
         public String getCategory() { return category; }
@@ -143,6 +154,8 @@ public class IncidentDto {
         public void setEvidenceReferences(List<String> evidenceReferences) { this.evidenceReferences = evidenceReferences; }
         public String getExplanation() { return explanation; }
         public void setExplanation(String explanation) { this.explanation = explanation; }
+        public String getModelUsed() { return modelUsed; }
+        public void setModelUsed(String modelUsed) { this.modelUsed = modelUsed; }
     }
 
     public static class DiagnosisResponse {

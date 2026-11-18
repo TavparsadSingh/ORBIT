@@ -118,12 +118,21 @@ public class IncidentController {
                 refs = objectMapper.readValue(d.getEvidenceReferences(), new TypeReference<List<String>>() {});
             } catch (Exception ignored) {}
 
+            String modelUsed = "ollama/qwen2.5-coder:7b";
+            try {
+                if (d.getModelMetadata() != null && d.getModelMetadata().contains("modelUsed")) {
+                    Map<String, Object> meta = objectMapper.readValue(d.getModelMetadata(), new TypeReference<Map<String, Object>>() {});
+                    modelUsed = (String) meta.getOrDefault("modelUsed", modelUsed);
+                }
+            } catch (Exception ignored) {}
+
             IncidentDto.DiagnosisDetail detail = new IncidentDto.DiagnosisDetail(
                     d.getCategory(),
                     d.getSummary(),
                     d.getConfidence() != null ? d.getConfidence().doubleValue() : 0.90,
                     refs,
-                    d.getExplanation()
+                    d.getExplanation(),
+                    modelUsed
             );
             dto.setDiagnosis(new IncidentDto.DiagnosisResponse("diag-" + d.getId().toString().substring(0, 8), inc.getIncidentNumber(), detail));
         });
@@ -277,6 +286,9 @@ public class IncidentController {
             refsJson = objectMapper.writeValueAsString(refs);
         } catch (Exception ignored) {}
 
+        String modelUsed = (String) aiResult.getOrDefault("modelUsed", "ollama/qwen2.5-coder:7b");
+        String metaJson = "{\"modelUsed\":\"" + modelUsed + "\"}";
+
         DiagnosisEntity d = new DiagnosisEntity(
                 diagId,
                 inc.getId(),
@@ -285,7 +297,7 @@ public class IncidentController {
                 BigDecimal.valueOf(confidence),
                 refsJson,
                 explanation,
-                "{}"
+                metaJson
         );
         diagnosisRepository.save(d);
 
@@ -299,12 +311,12 @@ public class IncidentController {
                 null,
                 null,
                 "DIAGNOSIS_COMPLETED",
-                "Diagnosis Completed: " + category,
+                "Diagnosis Completed: " + category + " [" + modelUsed + "]",
                 summary + " (" + (int)(confidence * 100) + "% confidence)"
         );
         auditLogRepository.save(audit);
 
-        IncidentDto.DiagnosisDetail detail = new IncidentDto.DiagnosisDetail(category, summary, confidence, refs, explanation);
+        IncidentDto.DiagnosisDetail detail = new IncidentDto.DiagnosisDetail(category, summary, confidence, refs, explanation, modelUsed);
         return ResponseEntity.ok(new IncidentDto.DiagnosisResponse("diag-" + diagId.toString().substring(0, 8), inc.getIncidentNumber(), detail));
     }
 

@@ -79,6 +79,21 @@ try {
     exit 1
 }
 
+# Ollama Local LLM (Non-blocking pre-flight)
+$ollamaReady = $false
+try {
+    $ollamaTags = Invoke-RestMethod -Uri "http://localhost:11434/api/tags" -TimeoutSec 2 -ErrorAction Stop
+    $modelNames = $ollamaTags.models | ForEach-Object { $_.name }
+    if ($modelNames -contains "qwen2.5-coder:7b" -or ($modelNames | Where-Object { $_ -like "qwen2.5-coder:7b*" })) {
+        Write-Ok "Ollama: http://localhost:11434 reachable (model: qwen2.5-coder:7b loaded)"
+        $ollamaReady = $true
+    } else {
+        Write-Host "⚠  Ollama reachable on :11434, but 'qwen2.5-coder:7b' not listed. Run: ollama pull qwen2.5-coder:7b" -ForegroundColor Yellow
+    }
+} catch {
+    Write-Host "ℹ  Ollama not detected on :11434. AI service will operate using deterministic fallback rules." -ForegroundColor DarkGray
+}
+
 # ------------------------------------------------------------------
 # 1. Start AI Service (Python FastAPI + LangGraph) on :8000
 # ------------------------------------------------------------------
@@ -162,6 +177,11 @@ function Show-Status([bool]$ok, [string]$name, [string]$url) {
 Show-Status $aiOk      "AI Service (FastAPI + LangGraph)" "http://localhost:8000/ai/v1/health"
 Show-Status $backendOk "Backend    (Spring Boot + H2)    " "http://localhost:8080/api/v1/health"
 Show-Status $frontendOk "Frontend   (React + Vite)       " "http://localhost:5173"
+if ($ollamaReady) {
+    Show-Status $true "Ollama LLM (qwen2.5-coder:7b)    " "http://localhost:11434"
+} else {
+    Write-Host "  ℹ  Ollama LLM (qwen2.5-coder:7b)     →  Offline (using rule fallback)" -ForegroundColor DarkGray
+}
 
 Write-Host "============================================================" -ForegroundColor DarkGray
 

@@ -25,7 +25,7 @@ public class AiClientService {
             ObjectMapper objectMapper) {
         this.restTemplate = builder
                 .setConnectTimeout(Duration.ofSeconds(3))
-                .setReadTimeout(Duration.ofSeconds(10))
+                .setReadTimeout(Duration.ofSeconds(30))
                 .build();
         this.baseUrl = baseUrl.replaceAll("/+$", "");
         this.objectMapper = objectMapper;

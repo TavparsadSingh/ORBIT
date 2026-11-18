@@ -15,6 +15,8 @@ from pydantic import BaseModel, Field
 from app.graph.workflow import DIAGNOSTIC_GRAPH
 from app.graph.state import DiagnosticState
 from app.security.sanitizer import scan_for_prompt_injection
+from app.config import OLLAMA_MODEL
+from app.llm import check_ollama_status, run_llm_intent
 
 app = FastAPI(
     title="ORBIT AI Diagnostic Service",
@@ -38,6 +40,8 @@ class HealthResponse(BaseModel):
     status: str = "UP"
     service: str = "orbit-ai-service"
     version: str = "0.1.0"
+    model: str = "qwen2.5-coder:7b"
+    ollamaReachable: bool = False
 
 
 class IntentRequest(BaseModel):
@@ -45,6 +49,7 @@ class IntentRequest(BaseModel):
 
 
 class IntentResponse(BaseModel):
+    modelUsed: str = "fallback-rules"
     actionType: str
     targetService: str
     failureType: str
@@ -84,6 +89,7 @@ class SecurityFlagsModel(BaseModel):
 
 
 class DiagnoseResponse(BaseModel):
+    modelUsed: str = "fallback-rules"
     diagnosis: DiagnosisDetailModel
     recommendation: RecommendationModel
     agentTrace: List[AgentTraceStepModel]
@@ -94,13 +100,34 @@ class DiagnoseResponse(BaseModel):
 
 @app.get("/ai/v1/health", response_model=HealthResponse)
 def health_check():
-    """Healthcheck endpoint."""
-    return HealthResponse()
+    """Healthcheck endpoint probing Ollama reachability and model availability."""
+    is_reachable, _ = check_ollama_status(timeout_seconds=2.0)
+    return HealthResponse(
+        status="UP",
+        service="orbit-ai-service",
+        version="0.1.0",
+        model=OLLAMA_MODEL,
+        ollamaReachable=is_reachable,
+    )
 
 
 @app.post("/ai/v1/intent", response_model=IntentResponse)
 def parse_intent(req: IntentRequest):
     """Parse natural language operational intent into structured action and target service."""
+    # 1. Attempt LLM extraction via Ollama (qwen2.5-coder:7b)
+    llm_intent = run_llm_intent(req.query)
+    if llm_intent is not None:
+        return IntentResponse(
+            modelUsed=f"ollama/{OLLAMA_MODEL}",
+            actionType=llm_intent.actionType,
+            targetService=llm_intent.targetService,
+            failureType=llm_intent.failureType,
+            parameters=llm_intent.parameters,
+            confidence=llm_intent.confidence,
+            reasoning=llm_intent.reasoning,
+        )
+
+    # 2. Resilient Rule-Based Parser Fallback
     text = req.query.strip().lower()
 
     # Target service extraction
@@ -119,6 +146,7 @@ def parse_intent(req: IntentRequest):
         match = re.search(r"(\d+)\s*(?:replicas?|pods?)", text)
         replicas = int(match.group(1)) if match else 3
         return IntentResponse(
+            modelUsed="fallback-rules",
             actionType="SCALE",
             targetService=service,
             failureType="HighLatency",
@@ -128,6 +156,7 @@ def parse_intent(req: IntentRequest):
         )
     elif "oom" in text or "memory" in text or "killed" in text:
         return IntentResponse(
+            modelUsed="fallback-rules",
             actionType="SCALE",
             targetService=service,
             failureType="OOMKilled",
@@ -137,6 +166,7 @@ def parse_intent(req: IntentRequest):
         )
     elif "image" in text or "pull" in text or "tag" in text or "registry" in text:
         return IntentResponse(
+            modelUsed="fallback-rules",
             actionType="ROLLBACK",
             targetService=service,
             failureType="ImagePullBackOff",
@@ -146,6 +176,7 @@ def parse_intent(req: IntentRequest):
         )
     elif "rollback" in text or "revert" in text or "previous" in text:
         return IntentResponse(
+            modelUsed="fallback-rules",
             actionType="ROLLBACK",
             targetService=service,
             failureType="CrashLoopBackOff",
@@ -155,6 +186,7 @@ def parse_intent(req: IntentRequest):
         )
     elif "restart" in text or "bounce" in text:
         return IntentResponse(
+            modelUsed="fallback-rules",
             actionType="RESTART",
             targetService=service,
             failureType="TransientError",
@@ -165,6 +197,7 @@ def parse_intent(req: IntentRequest):
     else:
         # Default assumption: crash investigation
         return IntentResponse(
+            modelUsed="fallback-rules",
             actionType="ROLLBACK",
             targetService=service,
             failureType="CrashLoopBackOff",
@@ -188,6 +221,7 @@ def diagnose_incident(req: DiagnoseRequest):
         "diagnosis": None,
         "recommendation": None,
         "agentTrace": [],
+        "modelUsed": None,
     }
 
     try:
@@ -201,6 +235,7 @@ def diagnose_incident(req: DiagnoseRequest):
         raise HTTPException(status_code=500, detail="Incomplete diagnosis or recommendation produced.")
 
     return DiagnoseResponse(
+        modelUsed=final_state.get("modelUsed", "fallback-rules"),
         diagnosis=DiagnosisDetailModel(**diagnosis),
         recommendation=RecommendationModel(**recommendation),
         agentTrace=[AgentTraceStepModel(**step) for step in final_state.get("agentTrace", [])],

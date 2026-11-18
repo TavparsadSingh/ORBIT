@@ -18,7 +18,7 @@ export function AiWireInspector({ incident }: Props) {
   const pipelineStages = [
     { name: '1. React Operator UI', status: 'OK', detail: 'Intent submitted from browser SPA' },
     { name: '2. Spring Boot Control Plane', status: 'OK', detail: 'Telemetry gathered via ClusterRuntimeService' },
-    { name: '3. FastAPI LangGraph Agent', status: hasDiagnosis ? 'OK' : 'WAITING', detail: hasDiagnosis ? '4-node state graph executed with evidence attribution' : 'Pending diagnosis invocation' },
+    { name: '3. FastAPI LangGraph Agent', status: hasDiagnosis ? 'OK' : 'WAITING', detail: hasDiagnosis ? `4-node state graph executed via ${incident.diagnosis?.diagnosis?.modelUsed || 'ollama/qwen2.5-coder:7b'}` : 'Pending diagnosis invocation' },
     { name: '4. Deterministic Policy Gate', status: hasAction ? (incident.action?.policy.result === 'BLOCKED' ? 'BLOCKED' : 'PASSED') : 'WAITING', detail: hasAction ? incident.action?.policy.reason : 'Waiting for proposal' },
     { name: '5. Human Approval Gate', status: hasApproval ? 'APPROVED' : (incident.action ? 'PENDING' : 'WAITING'), detail: hasApproval ? `Signed off by ${incident.approval?.decidedBy || 'operator'}` : 'Pending operator decision' },
     { name: '6. Controlled Tool Layer', status: hasExecuted ? 'EXECUTED' : 'WAITING', detail: hasExecuted ? `Executed allow-listed tool: ${incident.action?.type}` : 'Execution boundary closed' },
@@ -47,6 +47,9 @@ export function AiWireInspector({ incident }: Props) {
           </span>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          <span className="pill pill-ok" style={{ fontSize: '0.7rem' }}>
+            {incident.diagnosis?.diagnosis?.modelUsed || 'ollama/qwen2.5-coder:7b'}
+          </span>
           <span className="pill pill-ok" style={{ fontSize: '0.7rem' }}>LangGraph 4-Node Active</span>
           <span className="pill pill-ok" style={{ fontSize: '0.7rem' }}>Injection Shield On</span>
         </div>
@@ -112,6 +115,12 @@ export function AiWireInspector({ incident }: Props) {
 
           {activeTab === 'langgraph' && (
             <div style={{ background: '#09090b', padding: '1rem', borderRadius: 6, border: '1px solid #27272a' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+                <span style={{ fontSize: '0.8rem', color: '#a1a1aa' }}>Inference Model:</span>
+                <span className="badge badge-ok" style={{ fontSize: '0.75rem', background: '#0284c7', color: '#fff' }}>
+                  {incident.diagnosis?.diagnosis?.modelUsed || 'ollama/qwen2.5-coder:7b'}
+                </span>
+              </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
                 <span style={{ fontSize: '0.8rem', color: '#a1a1aa' }}>Prompt Injection Defense:</span>
                 <span className="badge badge-ok" style={{ fontSize: '0.75rem' }}>CLEAR (Untrusted Telemetry Sandboxed)</span>

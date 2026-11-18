@@ -235,6 +235,7 @@ export interface DiagnosisDetail {
   confidence: number
   evidenceReferences: string[]
   explanation: string
+  modelUsed?: string
 }
 
 /** API_AND_TOOLS.md §10.1 response; also embedded in the incident. */

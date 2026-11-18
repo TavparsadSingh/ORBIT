@@ -13,6 +13,8 @@ from langgraph.graph import StateGraph, END
 
 from app.graph.state import DiagnosticState, AgentTraceStep, DiagnosisDetail, ActionProposal
 from app.security.sanitizer import sanitize_telemetry_value, scan_for_prompt_injection
+from app.config import OLLAMA_MODEL, OLLAMA_ENABLED
+from app.llm import run_llm_diagnosis
 
 
 def parse_context_node(state: DiagnosticState) -> Dict[str, Any]:
@@ -202,6 +204,44 @@ def synthesize_diagnosis_node(state: DiagnosticState) -> Dict[str, Any]:
     incident = state.get("incident", {})
     service_name = incident.get("service", "target-service")
 
+    # 1. Attempt local LLM synthesis via Ollama (qwen2.5-coder:7b)
+    llm_output = None
+    if OLLAMA_ENABLED:
+        llm_output = run_llm_diagnosis(incident, evidence, anomalies)
+
+    if llm_output is not None:
+        duration_ms = int((time.time() - start_time) * 1000)
+        diagnosis: DiagnosisDetail = {
+            "category": llm_output.diagnosis.category,
+            "summary": llm_output.diagnosis.summary,
+            "confidence": round(llm_output.diagnosis.confidence, 2),
+            "evidenceReferences": llm_output.diagnosis.evidenceReferences,
+            "explanation": llm_output.diagnosis.explanation,
+        }
+        recommendation: ActionProposal = {
+            "tool": llm_output.recommendation.tool,
+            "parameters": llm_output.recommendation.parameters,
+            "reason": llm_output.recommendation.reason,
+        }
+        trace_step: AgentTraceStep = {
+            "node": "synthesize_diagnosis",
+            "durationMs": max(1, duration_ms),
+            "summary": (
+                f"Ollama ({OLLAMA_MODEL}) synthesized {llm_output.diagnosis.category} "
+                f"({int(llm_output.diagnosis.confidence * 100)}% confidence) citing "
+                f"{len(llm_output.diagnosis.evidenceReferences)} evidence keys."
+            ),
+        }
+        traces = list(state.get("agentTrace", []))
+        traces.append(trace_step)
+        return {
+            "diagnosis": diagnosis,
+            "recommendation": recommendation,
+            "modelUsed": f"ollama/{OLLAMA_MODEL}",
+            "agentTrace": traces,
+        }
+
+    # 2. Deterministic Rule Engine Fallback
     # Score categories based on anomalies
     crash_loop_score = sum(a["weight"] for a in anomalies if "CRASH_LOOP" in a["type"] or "FATAL" in a["type"] or "BACKOFF" in a["type"])
     oom_score = sum(a["weight"] for a in anomalies if "OOM" in a["type"] or "MEMORY" in a["type"])
@@ -272,7 +312,7 @@ def synthesize_diagnosis_node(state: DiagnosticState) -> Dict[str, Any]:
     trace_step: AgentTraceStep = {
         "node": "synthesize_diagnosis",
         "durationMs": max(1, duration_ms),
-        "summary": f"Diagnosed {best_category} ({int(confidence * 100)}% confidence) referencing {len(relevant_refs)} evidence sources.",
+        "summary": f"Fallback rule engine synthesized {best_category} ({int(confidence * 100)}% confidence) referencing {len(relevant_refs)} evidence sources.",
     }
 
     traces = list(state.get("agentTrace", []))
@@ -280,6 +320,7 @@ def synthesize_diagnosis_node(state: DiagnosticState) -> Dict[str, Any]:
 
     return {
         "diagnosis": diagnosis,
+        "modelUsed": "fallback-rules",
         "agentTrace": traces,
     }
 
@@ -287,6 +328,26 @@ def synthesize_diagnosis_node(state: DiagnosticState) -> Dict[str, Any]:
 def plan_remediation_node(state: DiagnosticState) -> Dict[str, Any]:
     """Node 4: Plan bounded remediation action strictly using allow-listed tools."""
     start_time = time.time()
+    existing_rec = state.get("recommendation")
+    model_used = state.get("modelUsed", "fallback-rules")
+
+    if existing_rec and existing_rec.get("tool") in ["restart_service", "rollback_deployment", "scale_service"]:
+        duration_ms = int((time.time() - start_time) * 1000)
+        tool = existing_rec["tool"]
+        params = existing_rec.get("parameters", {})
+        trace_step: AgentTraceStep = {
+            "node": "plan_remediation",
+            "durationMs": max(1, duration_ms),
+            "summary": f"Verified allow-listed action '{tool}' with parameters: {params} ({model_used}).",
+        }
+        traces = list(state.get("agentTrace", []))
+        traces.append(trace_step)
+        return {
+            "recommendation": existing_rec,
+            "agentTrace": traces,
+        }
+
+    # Deterministic rule-based recommendation fallback
     diagnosis = state.get("diagnosis", {})
     category = diagnosis.get("category", "")
     incident = state.get("incident", {})
@@ -324,7 +385,7 @@ def plan_remediation_node(state: DiagnosticState) -> Dict[str, Any]:
     trace_step: AgentTraceStep = {
         "node": "plan_remediation",
         "durationMs": max(1, duration_ms),
-        "summary": f"Recommended allow-listed action '{tool}' with parameters: {params}.",
+        "summary": f"Fallback rule engine recommended allow-listed action '{tool}' with parameters: {params}.",
     }
 
     traces = list(state.get("agentTrace", []))

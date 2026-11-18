@@ -37,3 +37,4 @@ class DiagnosticState(TypedDict):
     diagnosis: Optional[DiagnosisDetail]
     recommendation: Optional[ActionProposal]
     agentTrace: List[AgentTraceStep]
+    modelUsed: Optional[str]

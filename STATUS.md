@@ -5,7 +5,7 @@
 - **Phase**: Phase 1 — Semester MVP Full-Stack Prototype
 - **Milestone**: Full-Stack Demonstration Prototype (Class-Demo Ready)
 - **Status**: Operational across all 3 tiers (AI Service, Control Plane Backend, React Frontend)
-- **Verification**: 125/125 tests passing (5 Python pytest, 14 Java JUnit, 106 React Vitest), 0 lint errors, build clean
+- **Verification**: 128/128 tests passing (8 Python pytest, 14 Java JUnit, 106 React Vitest), 0 lint errors, build clean
 
 ## Completed Work
 
@@ -32,8 +32,11 @@
 - [x] Python AI Service (`ai-service/` on `:8000`):
   - FastAPI app (`GET /ai/v1/health`, `POST /ai/v1/intent`, `POST /ai/v1/diagnose`)
   - 4-node LangGraph state machine (`parse_context` → `analyze_evidence` → `synthesize_diagnosis` → `plan_remediation`)
-  - Prompt-injection defense sanitizer detecting and neutralizing hostile prompt injections
-  - 5/5 pytest passing
+  - Local Ollama LLM integration (`qwen2.5-coder:7b` via `langchain-ollama` on `:11434`) with structured output enforcement (`json_schema`)
+  - Strict enforcement of Phase 1 tool allow-list (`restart_service`, `rollback_deployment`, `scale_service`)
+  - Untrusted telemetry sandboxing and prompt-injection defense sanitizer (`promptInjectionDetected`)
+  - Resilient automatic fallback to deterministic rule engine when Ollama is offline or times out (`25s`)
+  - 8/8 pytest passing (including live Ollama inference and offline fallback unit tests)
 - [x] Spring Boot Control Plane Backend (`backend/` on `:8080`):
   - 9 JPA entities and repositories (Users, Projects, Services, Deployments, Incidents, Diagnoses, Actions, Approvals, AuditLogs)
   - H2 file-backed default persistence with PostgreSQL compatibility mode
