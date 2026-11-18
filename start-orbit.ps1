@@ -52,32 +52,43 @@ function Wait-ForHealth([string]$url, [string]$name, [int]$TimeoutSec = 60) {
 # ------------------------------------------------------------------
 Write-Step "Checking prerequisites..."
 
+# Prerequisite version checks — temporarily relax error preference so that
+# tools like `java -version` (which write to stderr) don't throw NativeCommandError
+$savedEAP = $ErrorActionPreference
+$ErrorActionPreference = "SilentlyContinue"
+
 # Python
-try {
-    $pyVer = & python --version 2>&1
-    Write-Ok "Python: $pyVer"
-} catch {
+$pyOut = & python --version 2>&1
+if ($LASTEXITCODE -eq 0) {
+    Write-Ok "Python: $pyOut"
+} else {
+    $ErrorActionPreference = $savedEAP
     Write-Fail "Python not found. Install Python 3.10+ and ensure it is on PATH."
     exit 1
 }
 
-# Java
-try {
-    $javaVer = & java -version 2>&1 | Select-Object -First 1
+# Java — `java -version` writes to stderr; route through cmd to capture it cleanly
+$javaOut = cmd /c "java -version 2>&1"
+if ($LASTEXITCODE -eq 0) {
+    $javaVer = ($javaOut -split "`n")[0].Trim()
     Write-Ok "Java: $javaVer"
-} catch {
+} else {
+    $ErrorActionPreference = $savedEAP
     Write-Fail "Java not found. Install Java 21+ and ensure it is on PATH."
     exit 1
 }
 
-# Node / npm
-try {
-    $nodeVer = & node --version 2>&1
-    Write-Ok "Node: $nodeVer"
-} catch {
+# Node
+$nodeOut = & node --version 2>&1
+if ($LASTEXITCODE -eq 0) {
+    Write-Ok "Node: $nodeOut"
+} else {
+    $ErrorActionPreference = $savedEAP
     Write-Fail "Node.js not found. Install Node 18+ and ensure it is on PATH."
     exit 1
 }
+
+$ErrorActionPreference = $savedEAP
 
 # Ollama Local LLM (Non-blocking pre-flight)
 $ollamaReady = $false
