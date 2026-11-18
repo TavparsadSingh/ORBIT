@@ -1,0 +1,28 @@
+# prometheus.yml — Standalone Prometheus configuration for Docker Compose
+#
+# This file is mounted at /etc/prometheus/prometheus.yml in the `prometheus`
+# Compose service. The Kubernetes scrape configuration remains in
+# infrastructure/k8s/prometheus-config.yaml and is applied as a ConfigMap.
+#
+# Docker Compose does not run the demo microservices. Start them on the host
+# (for example `python services/orders-service/app.py`) and the host targets
+# below become live automatically through host.docker.internal.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: "orbit-demo-host-services"
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - "host.docker.internal:8000" # orders-service (python app.py)
+          - "host.docker.internal:8001" # payments-service
+          - "host.docker.internal:8002" # inventory-service
+          - "host.docker.internal:8003" # weather-service
+        labels:
+          environment: "orbit-compose"

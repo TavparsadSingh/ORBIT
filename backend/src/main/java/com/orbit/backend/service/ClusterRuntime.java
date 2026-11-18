@@ -15,7 +15,13 @@ public interface ClusterRuntime {
 
     ClusterRuntimeService.ClusterWorkload getWorkload(String serviceId);
 
-    void registerWorkload(String serviceId, String serviceName, String namespace, String image, int desiredReplicas);
+    /**
+     * Registers a workload ORBIT may operate on.
+     * {@code workloadName} is the Kubernetes object name (Deployment and app label);
+     * when blank it falls back to {@code serviceName}.
+     */
+    void registerWorkload(String serviceId, String serviceName, String workloadName,
+                          String namespace, String image, int desiredReplicas);
 
     ClusterRuntimeService.ClusterWorkload injectFault(String serviceId, String faultType);
 

@@ -15,7 +15,8 @@ class ClusterRuntimeServiceTest {
     @BeforeEach
     void setUp() {
         runtime = new ClusterRuntimeService();
-        runtime.registerWorkload("svc-orders", "orders", "orbit-demo", "registry.orbit.internal/orders:v2.4", 2);
+        runtime.registerWorkload("svc-orders", "orders-service", "orders-service", "orbit-demo",
+                "orbit/orders-service:v1.0.0", 2);
     }
 
     @Test

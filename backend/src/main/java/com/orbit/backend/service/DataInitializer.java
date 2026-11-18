@@ -18,6 +18,8 @@ public class DataInitializer implements ApplicationRunner {
     public static final UUID PAYMENTS_SERVICE_ID = UUID.fromString("00000000-0000-0000-0000-000000000020");
     public static final UUID INVENTORY_SERVICE_ID = UUID.fromString("00000000-0000-0000-0000-000000000030");
 
+    private static final String DEMO_NAMESPACE = "orbit-demo";
+
     private final UserRepository userRepository;
     private final ProjectRepository projectRepository;
     private final ServiceRepository serviceRepository;
@@ -42,7 +44,20 @@ public class DataInitializer implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        // 1. Seed Operator User
+        seedOperator();
+        seedDefaultProject();
+
+        if (serviceRepository.count() == 0) {
+            seedService(ORDERS_SERVICE_ID, "orders-service", "orbit/orders-service:v1.0.0", 2);
+            seedService(PAYMENTS_SERVICE_ID, "payments-service", "orbit/payments-service:v1.0.0", 2);
+            seedService(INVENTORY_SERVICE_ID, "inventory-service", "orbit/inventory-service:v1.0.0", 2);
+        }
+
+        alignSeededWorkloadIdentity();
+        registerAllWorkloads();
+    }
+
+    private void seedOperator() {
         if (userRepository.findByUsername("operator").isEmpty()) {
             UserEntity operator = new UserEntity(
                     UUID.randomUUID(),
@@ -53,8 +68,9 @@ public class DataInitializer implements ApplicationRunner {
             );
             userRepository.save(operator);
         }
+    }
 
-        // 2. Seed Default Project
+    private void seedDefaultProject() {
         if (projectRepository.count() == 0) {
             ProjectEntity defaultProject = new ProjectEntity(
                     DEFAULT_PROJECT_ID,
@@ -63,47 +79,72 @@ public class DataInitializer implements ApplicationRunner {
             );
             projectRepository.save(defaultProject);
         }
-
-        // 3. Seed Microservices & provision in ClusterRuntimeService
-        if (serviceRepository.count() == 0) {
-            seedService(ORDERS_SERVICE_ID, DEFAULT_PROJECT_ID, "orders", "orbit-demo", "orders-deployment", "Deployment", "registry.orbit.internal/orders:v2.4", 2);
-            seedService(PAYMENTS_SERVICE_ID, DEFAULT_PROJECT_ID, "payments", "orbit-demo", "payments-deployment", "Deployment", "registry.orbit.internal/payments:v1.8", 3);
-            seedService(INVENTORY_SERVICE_ID, DEFAULT_PROJECT_ID, "inventory", "orbit-demo", "inventory-deployment", "Deployment", "registry.orbit.internal/inventory:v3.1", 2);
-        } else {
-            // Re-register existing services in cluster simulator
-            for (ServiceEntity s : serviceRepository.findAll()) {
-                clusterRuntime.registerWorkload(
-                        s.getId().toString(),
-                        s.getName(),
-                        s.getNamespace(),
-                        "registry.orbit.internal/" + s.getName() + ":v1.0",
-                        2
-                );
-            }
-        }
     }
 
-    private void seedService(UUID id, UUID projectId, String name, String namespace, String workload, String kind, String image, int replicas) {
-        ServiceEntity service = new ServiceEntity(id, projectId, name, namespace, workload, kind, "HEALTHY");
+    private void seedService(UUID id, String workloadName, String image, int replicas) {
+        ServiceEntity service = new ServiceEntity(
+                id, DEFAULT_PROJECT_ID, workloadName, DEMO_NAMESPACE, workloadName, "Deployment", "HEALTHY");
         serviceRepository.save(service);
 
         DeploymentEntity deployment = new DeploymentEntity(
-                UUID.randomUUID(),
-                id,
-                1,
-                null,
-                image,
-                replicas,
-                replicas
-        );
+                UUID.randomUUID(), id, 1, null, image, replicas, replicas);
         deploymentRepository.save(deployment);
+    }
 
-        clusterRuntime.registerWorkload(
-                id.toString(),
-                name,
-                namespace,
-                image,
-                replicas
-        );
+    /**
+     * Repairs the pre-upgrade demo rows ("orders" / "orders-deployment") so the
+     * control plane targets the same Kubernetes objects the manifests create.
+     */
+    private void alignSeededWorkloadIdentity() {
+        alignSeededService(ORDERS_SERVICE_ID, "orders-service");
+        alignSeededService(PAYMENTS_SERVICE_ID, "payments-service");
+        alignSeededService(INVENTORY_SERVICE_ID, "inventory-service");
+    }
+
+    private void alignSeededService(UUID id, String canonicalWorkloadName) {
+        serviceRepository.findById(id).ifPresent(service -> {
+            boolean changed = false;
+            if (!canonicalWorkloadName.equals(service.getName())) {
+                service.setName(canonicalWorkloadName);
+                changed = true;
+            }
+            if (!canonicalWorkloadName.equals(service.getWorkloadName())) {
+                service.setWorkloadName(canonicalWorkloadName);
+                changed = true;
+            }
+            if (!DEMO_NAMESPACE.equals(service.getNamespace())) {
+                service.setNamespace(DEMO_NAMESPACE);
+                changed = true;
+            }
+            if (changed) {
+                service.setUpdatedAt(LocalDateTime.now());
+                serviceRepository.save(service);
+            }
+        });
+    }
+
+    private void registerAllWorkloads() {
+        for (ServiceEntity service : serviceRepository.findAll()) {
+            DeploymentEntity deployment = deploymentRepository
+                    .findTopByServiceIdOrderByRevisionDesc(service.getId())
+                    .orElse(null);
+
+            String image = (deployment != null)
+                    ? deployment.getImage()
+                    : "orbit/" + service.getName() + ":v1.0.0";
+            int replicas = (deployment != null) ? Math.max(1, deployment.getReplicas()) : 1;
+            String workloadName = (service.getWorkloadName() != null && !service.getWorkloadName().isBlank())
+                    ? service.getWorkloadName()
+                    : service.getName();
+
+            clusterRuntime.registerWorkload(
+                    service.getId().toString(),
+                    service.getName(),
+                    workloadName,
+                    service.getNamespace(),
+                    image,
+                    replicas
+            );
+        }
     }
 }

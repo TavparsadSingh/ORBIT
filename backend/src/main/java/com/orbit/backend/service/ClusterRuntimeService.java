@@ -73,16 +73,23 @@ public class ClusterRuntimeService implements ClusterRuntime {
         public ClusterWorkload() {}
 
         public ClusterWorkload(String serviceId, String serviceName, String namespace, String image, int replicas) {
+            this(serviceId, serviceName, serviceName, namespace, image, replicas);
+        }
+
+        public ClusterWorkload(String serviceId, String serviceName, String workloadName,
+                               String namespace, String image, int replicas) {
             this.serviceId = serviceId;
             this.serviceName = serviceName;
             this.namespace = namespace;
-            this.workloadName = serviceName + "-deployment";
+            this.workloadName = (workloadName != null && !workloadName.isBlank())
+                    ? workloadName
+                    : serviceName;
             this.image = image;
             this.previousImage = image;
             this.desiredReplicas = replicas;
             this.readyReplicas = replicas;
             this.podPhase = "Running";
-            this.podName = serviceName + "-" + UUID.randomUUID().toString().substring(0, 8);
+            this.podName = this.workloadName + "-" + UUID.randomUUID().toString().substring(0, 8);
             this.restartCount = 0;
             this.memoryUsageMb = 210;
             this.memoryLimitMb = 512;
@@ -136,8 +143,10 @@ public class ClusterRuntimeService implements ClusterRuntime {
 
     private final Map<String, ClusterWorkload> workloads = new ConcurrentHashMap<>();
 
-    public void registerWorkload(String serviceId, String serviceName, String namespace, String image, int replicas) {
-        workloads.put(serviceId, new ClusterWorkload(serviceId, serviceName, namespace, image, replicas));
+    public void registerWorkload(String serviceId, String serviceName, String workloadName,
+                                 String namespace, String image, int replicas) {
+        workloads.put(serviceId,
+                new ClusterWorkload(serviceId, serviceName, workloadName, namespace, image, replicas));
     }
 
     public ClusterWorkload getWorkload(String serviceId) {

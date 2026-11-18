@@ -137,13 +137,15 @@ public class ServiceController {
         String image = (req.getImage() != null && !req.getImage().trim().isEmpty()) ? req.getImage().trim() : "registry.orbit.internal/" + name + ":v1.0";
         int replicas = Math.max(1, req.getReplicas());
 
-        ServiceEntity s = new ServiceEntity(sId, pId, name, namespace, name + "-deployment", "Deployment", "HEALTHY");
+        // Kubernetes object name and app label both use the service name, matching
+        // infrastructure/k8s/deployments.yaml.
+        ServiceEntity s = new ServiceEntity(sId, pId, name, namespace, name, "Deployment", "HEALTHY");
         serviceRepository.save(s);
 
         DeploymentEntity d = new DeploymentEntity(UUID.randomUUID(), sId, 1, null, image, replicas, replicas);
         deploymentRepository.save(d);
 
-        clusterRuntime.registerWorkload(sId.toString(), name, namespace, image, replicas);
+        clusterRuntime.registerWorkload(sId.toString(), name, name, namespace, image, replicas);
 
         return getService(sId.toString());
     }

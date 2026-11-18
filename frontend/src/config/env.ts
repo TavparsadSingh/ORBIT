@@ -5,7 +5,13 @@ function readBoolean(value: string | undefined, fallback: boolean): boolean {
   return value.toLowerCase() === 'true'
 }
 
+/** Keeps both absolute URLs and same-origin relative paths (e.g. `/api/v1`). */
+function normalizeApiBaseUrl(value: string | undefined): string {
+  const baseUrl = (value ?? '').trim() || DEFAULT_API_BASE_URL
+  return baseUrl.replace(/\/+$/, '')
+}
+
 export const env = {
-  apiBaseUrl: (import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL).replace(/\/+$/, ''),
+  apiBaseUrl: normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL),
   useMock: readBoolean(import.meta.env.VITE_USE_MOCK, true),
 } as const

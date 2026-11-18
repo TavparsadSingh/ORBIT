@@ -40,10 +40,15 @@ services:
       SPRING_DATASOURCE_USERNAME: orbit_admin
       SPRING_DATASOURCE_PASSWORD: orbit_secure_dev_password
       SPRING_JPA_HIBERNATE_DDL_AUTO: update
-      ORBIT_AI_SERVICE_URL: http://ai-service:8000
-      ORBIT_SECURITY_JWT_SECRET: "orbit-dev-jwt-secret-key-32-chars-long-at-least!!"
+      AI_SERVICE_BASE_URL: http://ai-service:8000
+      JWT_SECRET: orbit-docker-compose-jwt-signing-secret-key-2026
+      # Optional live Kubernetes mode: run with --profile k8s and mount a kubeconfig.
+      # SPRING_PROFILES_ACTIVE: k8s
     ports:
       - "8080:8080"
+    # Optional read-only kubeconfig mount for `@Profile("k8s")`:
+    volumes:
+      - ${KUBECONFIG:-~/.kube/config}:/home/orbituser/.kube/config:ro
     networks:
       - orbit-net
 
@@ -74,6 +79,9 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api/v1
+        VITE_USE_MOCK: "false"
     container_name: orbit-frontend
     restart: unless-stopped
     depends_on:
@@ -93,7 +101,7 @@ services:
     container_name: orbit-prometheus
     restart: unless-stopped
     volumes:
-      - ./infrastructure/k8s/prometheus-config.yaml:/etc/prometheus/prometheus.yml:ro
+      - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     ports:
       - "9090:9090"
     networks:
@@ -116,6 +124,9 @@ services:
       - "3000:3000"
     volumes:
       - orbit-grafana-data:/var/lib/grafana
+      - ./infrastructure/grafana/provisioning/datasources/prometheus.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+      - ./infrastructure/grafana/provisioning/dashboards/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./infrastructure/k8s/grafana-dashboard.json:/var/lib/grafana/dashboards/grafana-dashboard.json:ro
     networks:
       - orbit-net
 

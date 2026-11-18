@@ -1,26 +1,19 @@
 # kind-config.yaml — 3-node local Kubernetes cluster for ORBIT
-# 1 Control-Plane Node, 2 Worker Nodes with host port mappings
+# 1 Control-Plane Node, 2 Worker Nodes.
+#
+# The ORBIT demo workloads are ClusterIP Services (see infrastructure/k8s/
+# deployments.yaml), so no extraPortMappings are declared: there are no NodePort
+# benefits to expose and host ports stay free for the Docker Compose stack
+# (frontend 5173/80, backend 8080, Prometheus 9090, Grafana 3000).
+#
+# Reach a workload with a local port-forward, for example:
+#   kubectl -n orbit-demo port-forward svc/orders-service 8000:80
+#   python scripts/load_test.py --url http://localhost:8000/api/orders
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 name: orbit-cluster
 nodes:
   - role: control-plane
-    extraPortMappings:
-      # React Operator Console
-      - containerPort: 30173
-        hostPort: 5173
-        listenAddress: "127.0.0.1"
-        protocol: TCP
-      # Spring Boot Control Plane Backend
-      - containerPort: 30880
-        hostPort: 8080
-        listenAddress: "127.0.0.1"
-        protocol: TCP
-      # Grafana Observability Dashboard
-      - containerPort: 30300
-        hostPort: 3000
-        listenAddress: "127.0.0.1"
-        protocol: TCP
   - role: worker
     labels:
       orbit.io/workload: user-services

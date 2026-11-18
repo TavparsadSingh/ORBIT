@@ -1,0 +1,17 @@
+# Grafana dashboard provider for the ORBIT Compose stack.
+# The Compose service mounts infrastructure/k8s/grafana-dashboard.json at
+# /var/lib/grafana/dashboards/grafana-dashboard.json, so the same dashboard
+# ships to both Compose and Kubernetes.
+apiVersion: 1
+
+providers:
+  - name: ORBIT
+    orgId: 1
+    folder: ORBIT
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 10
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

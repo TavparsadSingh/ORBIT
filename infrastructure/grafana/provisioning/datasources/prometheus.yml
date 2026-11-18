@@ -1,0 +1,14 @@
+# Grafana datasource provisioning for the ORBIT Compose stack.
+# The datasource name must stay "Prometheus": the imported dashboard panels
+# (infrastructure/k8s/grafana-dashboard.json) reference it by name.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 5s

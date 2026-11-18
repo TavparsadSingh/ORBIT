@@ -6,6 +6,14 @@ COPY package*.json ./
 RUN npm ci
 
 COPY . .
+
+# Build against the Nginx reverse proxy on the same origin.
+# Vite inlines VITE_* values at build time, so these must be ARGs (not runtime env).
+ARG VITE_API_BASE_URL=/api/v1
+ARG VITE_USE_MOCK=false
+ENV VITE_API_BASE_URL=$VITE_API_BASE_URL \
+    VITE_USE_MOCK=$VITE_USE_MOCK
+
 RUN npm run build
 
 # Production Nginx Serving Stage
