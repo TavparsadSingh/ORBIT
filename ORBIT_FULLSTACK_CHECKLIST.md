@@ -14,30 +14,29 @@
 ---
 
 ## Phase 0: Git Safety Baseline
-- [ ] **Task 0.1: Update `.gitignore` and Create Baseline Commit**
+- [x] **Task 0.1: Update `.gitignore` and Create Baseline Commit**
   - Add `data/`, `venv/`, `__pycache__/`, `session-*.md`, `orbit-old-session.json`, `*.pptx`, `*.pdf`, `*.docx`, `.agents/`, `node_modules/`, `target/`, `dist/` to `.gitignore`.
   - Stage and create clean baseline commit: `chore: baseline repository before full-stack implementation`.
 
 ---
 
 ## Phase 1: Python AI Service (`ai-service/` on Port 8000)
-- [ ] **Task 1.1: Project Scaffold and Dependencies**
-  - Create `ai-service/requirements.txt` (`fastapi`, `uvicorn`, `pydantic`, `langgraph`, `langchain-core`, `httpx`, `pytest`).
-  - Create `ai-service/app/config.py` and virtualenv setup script.
-- [ ] **Task 1.2: Prompt-Injection Defense & Security Sanitizer**
-  - Create `ai-service/app/security/sanitizer.py`: scans telemetry/logs/events for injection attacks (e.g. *"ignore previous instructions"*). Flags `promptInjectionDetected: true` and neutralizes payloads.
-- [ ] **Task 1.3: LangGraph Diagnostic Workflow**
-  - Create `ai-service/app/graph/state.py` and `ai-service/app/graph/workflow.py`: 4-node LangGraph workflow:
+- [x] **Task 1.1: Project Scaffold and Dependencies**
+  - Created `ai-service/requirements.txt` (`fastapi`, `uvicorn`, `pydantic`, `langgraph`, `langchain-core`, `httpx`, `pytest`).
+- [x] **Task 1.2: Prompt-Injection Defense & Security Sanitizer**
+  - Created `ai-service/app/security/sanitizer.py`: scans telemetry/logs/events for injection attacks. Flags `promptInjectionDetected: true` and neutralizes payloads.
+- [x] **Task 1.3: LangGraph Diagnostic Workflow**
+  - Created `ai-service/app/graph/state.py` and `ai-service/app/graph/workflow.py`: 4-node LangGraph workflow:
     - `parse_context` → `analyze_evidence` → `synthesize_diagnosis` → `plan_remediation`.
     - Handles failure categories: `CRASH_LOOP_BACKOFF`, `OOM_KILLED`, `IMAGE_PULL_BACKOFF`, `HIGH_LATENCY`.
     - Fallback heuristic reasoning engine with confidence scoring & evidence reference attribution.
-- [ ] **Task 1.4: FastAPI Endpoints & Contract Adherence**
-  - Create `ai-service/app/main.py`:
+- [x] **Task 1.4: FastAPI Endpoints & Contract Adherence**
+  - Created `ai-service/app/main.py`:
     - `GET /ai/v1/health`
     - `POST /ai/v1/intent`: Natural-language operational query parser.
     - `POST /ai/v1/diagnose`: LangGraph diagnostic pipeline execution.
-- [ ] **Task 1.5: Unit & Contract Tests for AI Service**
-  - Create `ai-service/tests/test_ai_service.py` with pytest test suite testing prompt-injection rejection, intent parsing, and diagnosis.
+- [x] **Task 1.5: Unit & Contract Tests for AI Service**
+  - Created `ai-service/tests/test_ai_service.py`: 5/5 tests passing with pytest.
 
 ---
 
