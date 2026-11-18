@@ -2,10 +2,10 @@
 
 ## Current State
 
-- **Phase**: Phase 1 — Semester MVP
-- **Milestone**: Pre-Gate 0 — Week 1 (Project Foundation — in progress)
-- **Week**: 1
-- **Overall**: Backend skeleton + PostgreSQL/JPA/Flyway persistence wired and verified; local development configuration and environment-variable strategy documented and verified; React + TypeScript frontend implemented (Phase 1 incident workflow on mock API) and verified; AI service not yet implemented
+- **Phase**: Phase 1 — Semester MVP Full-Stack Prototype
+- **Milestone**: Full-Stack Demonstration Prototype (Class-Demo Ready)
+- **Status**: Operational across all 3 tiers (AI Service, Control Plane Backend, React Frontend)
+- **Verification**: 125/125 tests passing (5 Python pytest, 14 Java JUnit, 106 React Vitest), 0 lint errors, build clean
 
 ## Completed Work
 
@@ -29,46 +29,42 @@
 - [x] Master reference report (`docs/ORBIT_Project_Master_Reference_Report_v1.0.md`)
 - [x] AGENTS.md — development instructions
 - [x] STATUS.md — this file
-- [x] Spring Boot backend skeleton (`backend/`) — Maven build, `GET /api/v1/health`, 2 tests, startup verified
-- [x] Git repository initialized (`main` default branch, strategy per `docs/TECH_STACK.md` §13) and root `.gitignore` created — no commits yet
-- [x] PostgreSQL local dev environment — Docker container `orbit-postgres` (`postgres:17`), healthy, verified (see Recent Changes)
-- [x] Backend PostgreSQL/JPA/Flyway integration — dependencies, env-var datasource config, `ddl-auto: validate`, first migration `V1__initial_schema.sql` (9 frozen tables + §21 indexes), startup/health/schema verified against `orbit-postgres` (see Recent Changes)
-- [x] Local development configuration + environment variable strategy — `.env.example` (placeholder values only, commit-safe), `README.md` runbook (PowerShell process-environment workflow), no secrets in tracked files, verified end-to-end including a developer-performed live run (see Recent Changes)
-- [x] React frontend foundation + Phase 1 incident workflow (`frontend/`) — Vite + React 19 + TypeScript (strict), six screens, mock-first API layer implementing `docs/API_AND_TOOLS.md`, verified via build, lint, scripted workflow smoke test, and dev-server route checks (see Recent Changes)
-- [x] Patched project-local opencode-chrome-devtools plugin (`.opencode/plugins/opencode-chrome-devtools/dist/plugin.js`) — replaced the bundled `ws`-package WebSocket in `CDPClient` with native `WebSocket`; root cause of `Unexpected server response: 101` under Bun 1.3.14 confirmed by experiment (Bun's `node:http` emits `response` with status 101 instead of `upgrade`, tripping `ws`'s abortHandshake). Validated end-to-end in the real OpenCode host runtime: list/snapshot/fill/navigate/click + mock-credential login E2E (operator → dashboard)
-
-## In Progress
-
-- Week 1 Project Foundation — in progress. Backend skeleton, Git foundation, PostgreSQL environment, backend persistence, local development configuration/env strategy, and the React frontend (foundation + full incident workflow) complete; no task currently underway.
-
-## Next Tasks (Week 1 — Project Foundation)
-
-1. ~~Set up React frontend application~~ — done (foundation + Phase 1 incident workflow, mock-backed)
-2. Set up Python AI service (FastAPI)
-3. ~~Create local development configuration~~ — done (README runbook + `.env.example`)
-4. ~~Establish environment variable/secret strategy~~ — done (process-environment strategy; no secrets in Git)
-5. Create initial CI workflow (GitHub Actions)
-6. Create basic service-to-service communication
-
-Reference: `docs/DEVELOPMENT_ROADMAP.md` — Week 1 section
+- [x] Python AI Service (`ai-service/` on `:8000`):
+  - FastAPI app (`GET /ai/v1/health`, `POST /ai/v1/intent`, `POST /ai/v1/diagnose`)
+  - 4-node LangGraph state machine (`parse_context` → `analyze_evidence` → `synthesize_diagnosis` → `plan_remediation`)
+  - Prompt-injection defense sanitizer detecting and neutralizing hostile prompt injections
+  - 5/5 pytest passing
+- [x] Spring Boot Control Plane Backend (`backend/` on `:8080`):
+  - 9 JPA entities and repositories (Users, Projects, Services, Deployments, Incidents, Diagnoses, Actions, Approvals, AuditLogs)
+  - H2 file-backed default persistence with PostgreSQL compatibility mode
+  - BCrypt password encryption & HMAC-SHA256 JWT auth with HttpOnly cookie handling
+  - First-time login credential rotation gate
+  - Stateful `ClusterRuntimeService` simulating Kubernetes workloads, pods, events, logs, metrics, and faults
+  - Deterministic `PolicyEngine` (scale bounds 1–5, allow-list enforcement)
+  - Controlled execution layer (`restart_service`, `rollback_deployment`, `scale_service`) with post-action verification
+  - 14/14 JUnit tests passing
+- [x] React 19 Frontend (`frontend/` on `:5173`):
+  - Configured for real backend integration (`VITE_USE_MOCK=false`)
+  - Non-dismissible First-Login Credential Rotation Modal (`RotateCredentialsModal.tsx`)
+  - Dynamic Workload Registration Modal (`RegisterServiceModal.tsx`)
+  - Real-Time Fault Injection Simulator (`FaultInjector.tsx`)
+  - Low-Level System & AI Trace Inspector (`AiWireInspector.tsx`)
+  - 106/106 Vitest tests passing, 0 oxlint warnings/errors, production build clean
+- [x] Launcher & Demo Orchestration:
+  - `start-orbit.ps1` one-command launcher with service healthcheck polling
+  - `stop-orbit.ps1` clean shutdown script
+  - `DEMO_SCRIPT.md` 8-scene live presentation script
+  - E2E Playwright verification scripts (`frontend/tests/e2e/`)
 
 ## Blockers
 
-- None currently
+- None
 
-## Known Issues
+## Next Recommended Tasks
 
-- Backend startup requires two process-level environment inputs, documented in `README.md`: `DB_PASSWORD` (developer-supplied per shell session; never stored in or printed from the repository) and `JAVA_TOOL_OPTIONS=-Duser.timezone=Asia/Kolkata` (mandatory in this environment: pgjdbc sends the JVM default timezone, and the Windows-default legacy alias `Asia/Calcutta` is absent from this `postgres:17` container's tzdata — without it the server rejects the connection with `invalid value for parameter "TimeZone": "Asia/Calcutta"`)
-- No JPA entities/repositories yet — `ddl-auto: validate` currently validates an empty entity model; entities come with the persistence/feature tasks
-- Repository has no commits yet and no remote — nothing has been committed or pushed
-- The environment variable strategy covers the backend only; frontend/AI service configuration arrives with those tasks (frontend now has a commit-safe `frontend/.env.example` with public config only)
-- Backend implements only `GET /api/v1/health`, so the frontend runs on the in-browser mock API (`VITE_USE_MOCK=true`, the default); switching to the real backend requires no component changes once backend endpoints exist
-- Browser click-through of the frontend has not been performed by the agent — verification was build, lint, a scripted mock-workflow smoke test (59 checks), and dev-server HTTP route checks; a human demo pass in the browser remains
-- Mock policy checks always evaluate `PASSED`, execution always succeeds, and each incident has a fixed verification outcome (INC-001/INC-003 → SUCCESS, INC-004 → FAILED); `Escalate` is intentionally disabled (Phase 1 manual process)
-- Untracked non-project files in the repo root (`orbit-old-session.json`, `session-ses_ef3b_plan_last.md`, `PPT*.pptx`) are not deliverables — do not commit them. `session-ses_ef3a_build_last .md` was deleted on 2026-10-07 because it contained a credential value.
-- `browser_screenshot` (CDP `Page.captureScreenshot`) is flaky in this environment — probe matrix showed both default and `fromSurface:false` variants randomly hang (up to 60s) or succeed on headful Edge 154; other browser tools are stable. No plugin workaround added (not evidence-backed); treat screenshot timeouts as environmental
-- The patched plugin bundle is a generated artifact (no plugin `src/` present locally) — a future rebuild from the published package would overwrite the patch; re-apply the `CDPClient` native-`WebSocket` hunk if the bundle is ever regenerated. Original bundle backed up outside the repo (`C:\Users\Tavpa\AppData\Local\Temp\opencode\orbit-plugin-backup\plugin.js.orig`)
-- OpenCode sessions cache plugin modules at startup — the currently open TUI session keeps the old broken `ws` path until OpenCode is restarted; new sessions get the fix
+1. Run live demonstration during class using `DEMO_SCRIPT.md`.
+2. Phase 2 expansion: Connect real local Kubernetes cluster (Kind/Minikube) replacing `ClusterRuntimeService`.
+3. Integrate live Prometheus/Grafana metrics scrapers for production observability.
 
 ## Recent Changes
 

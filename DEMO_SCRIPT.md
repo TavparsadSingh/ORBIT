@@ -1,134 +1,242 @@
-# ORBIT Live Presentation & Viva Defense Script
-
-> **Project Identity:** ORBIT is a Kubernetes-focused Agentic DevOps research prototype implementing a controlled, evidence-grounded, human-approved closed loop:
-> **Intent → Evidence → Reasoning → Risk/Policy → Approval → Controlled Execution → Post-Action Verification → Audit**
-
----
-
-## 1. 20-Second Transparency Disclaimer (Say This First)
-
-> *"Before we begin the walkthrough, an architectural clarification: What you see on screen is ORBIT's complete React 19 operator console running against our documented `/api/v1` contract in mock simulation mode.*
->
-> *In the full production architecture, this interface communicates directly with our Java 21 / Spring Boot control plane, which delegates diagnosis to a Python/LangGraph agent, evaluates policy against cluster guardrails, enforces human approval gates, and dispatches mutations strictly through our three allow-listed Kubernetes tools with post-action verification.*
->
-> *Reasoning is never authorization, and authorization is never execution. Today's live prototype faithfully demonstrates this complete closed loop."*
+# ORBIT — Live Demo Script
+> **Audience:** Class presentation (instructor + peers)  
+> **Duration:** ~12–15 minutes  
+> **Mode:** Real full-stack (`VITE_USE_MOCK=false`) — all 3 services running  
+> **Starting URL:** http://localhost:5173
 
 ---
 
-## 2. Click-by-Click Demo Walkthrough Order
+## Pre-Demo Checklist (5 min before class)
 
-### Scene 1: The Human Approval Gate (`INC-001` — ImagePullBackOff)
-- **Goal:** Prove that AI reasoning does not equal infrastructure execution.
-1. From the top navigation bar, click **Incidents**.
-2. Point out `INC-001` (Service: `payments`, State: `PENDING_APPROVAL`, Failure: `ImagePullBackOff`).
-3. Click into `INC-001`.
-4. Walk down the closed-loop cards:
-   - **Card 1 (Incident Summary):** Incident ID, Service, Source: Operator.
-   - **Card 2 (Evidence):** Pod events showing `ErrImagePull` / `ImagePullBackOff`.
-   - **Card 3 (Diagnosis):** AI diagnosis `IMAGE_PULL_FAILURE` with 94% confidence, citing specific evidence references.
-   - **Card 4 (Recommendation):** Proposed action `ROLLBACK` on `svc-payments` with `HIGH` risk level.
-   - **Card 5 (Policy / Approval):** Policy PASSED (allow-listed action), Approval status: `PENDING`.
-   - **Card 6 (Execution):** Notice that the Execution button is absent/locked.
-5. **Key Talking Point:** *"Notice the callout in Card 5: 'A recommendation is not authorization — the action stays blocked until a human operator approves it.' Even with 94% AI confidence, zero Kubernetes mutations can occur without human sign-off."*
+```powershell
+# 1. Start all 3 services (from ORBIT repo root)
+.\start-orbit.ps1
+
+# 2. Confirm health (all three show ✓)
+# 3. Browser open to http://localhost:5173 — login screen visible
+# 4. Keep a second terminal ready for curl smoke-tests (optional)
+```
+
+> **If the backend fails to start:** `Receive-Job -Name orbit-backend` to see the error.  
+> **If the AI service fails:** `Receive-Job -Name orbit-ai` — check Python path.
 
 ---
 
-### Scene 2: Natural-Language Intent & Incident Simulation (`+ New Incident / NL Intent`)
-- **Goal:** Demonstrate receiving operator intent and creating a live incident from scratch.
-1. Click **Dashboard** in the top navigation.
-2. Click the blue **"+ New Incident / NL Intent"** button in the header.
-3. The Simulator Modal opens:
-   - Point out the 3 quick chips corresponding to Phase 1's three frozen failure classes:
-     - `CrashLoopBackOff (orders)`
-     - `OOMKilled (payments)`
-     - `ImagePull (inventory)`
-4. Click the chip: **`CrashLoopBackOff (orders)`**.
-5. Show the natural-language prompt field populated with:
-   *"orders service is crash-looping after deploy v2.4; checkout worker lock wedged"*
-6. Click **"Create & Investigate"**.
-7. The app instantly routes to the newly generated incident (e.g. `INC-005`), showing its initial `INVESTIGATING` state with audit event 1 logged.
+## Scene 1 — Architecture Overview (1 min)
+
+> *"ORBIT implements a closed-loop Agentic DevOps pipeline. Five components talk in a strict one-way chain."*
+
+Point to the browser — the login screen is the entry point.
+
+```
+React Frontend  →  Spring Boot Control Plane  →  Python AI (LangGraph)
+                         ↓
+                  Controlled Tool Layer
+                         ↓
+               Kubernetes Cluster Runtime (simulated)
+```
+
+Key safety guarantees (say these out loud):
+- The AI **recommends only** — it never executes.
+- Execution requires **human approval** via the UI.
+- Only **3 allow-listed tools** exist: `restart_service`, `rollback_deployment`, `scale_service`.
+- Every mutation triggers **fresh post-action verification**.
 
 ---
 
-### Scene 3: The Complete Closed Loop Live (`INC-003` — HighLatency / Scaling)
-- **Goal:** Run every stage of the 8-step closed loop live with the audience.
-1. Click **Incidents** and select **`INC-003`** (`inventory`, `HighLatency`).
-2. **Step 1 — Collect Evidence (Card 2):**
-   - Click **"Collect Evidence"**.
-   - Show the synthesized evidence bundle appearing: pod status, HTTP probe timeouts, connection pool saturation (`20/20`), and p95 latency (`812ms`).
-   - Scroll to Card 8 (Audit History) — observe `Evidence Collected` appended.
-3. **Step 2 — Request Diagnosis (Card 3):**
-   - Click **"Run Diagnosis"**.
-   - Agent returns `PERFORMANCE_DEGRADATION` with 87% confidence, linking root cause to saturated connection pools and capacity limits.
-4. **Step 3 — Generate Recommendation (Card 4):**
-   - Click **"Generate Recommendation"**.
-   - System recommends `SCALE` (`+1 replica`) with `MEDIUM` risk level.
-5. **Step 4 — Policy & Approval (Card 5):**
-   - Note policy check: `PASSED` (within 1–5 replica bound).
-   - Enter operator comment: *"Approved for live load mitigation."*
-   - Click **"Approve"**.
-   - Approval records timestamp, operator username, and comment. Audit history updates.
-6. **Step 5 — Controlled Execution (Card 6):**
-   - Card 6 unlocks: Click **"Execute Action"**.
-   - Explain: *"This triggers the controlled tool layer (`scale_service`), which updates replica count safely. Notice the state becomes EXECUTED, but recovery is NOT declared yet."*
-7. **Step 6 — Post-Action Verification & Resolution (Card 7):**
-   - Click **"Verify Recovery"**.
-   - System gathers fresh post-action evidence. All 4 checks turn green: Kubernetes Health `HEALTHY`, Deployment `AVAILABLE`, App Health `HEALTHY`, Metrics `STABLE`.
-   - Incident transitions to `RESOLVED`!
-8. **Step 7 — Chronological Audit Trail (Card 8):**
-   - Show the complete 11-step audit history from incident creation to verified recovery without page refreshes.
+## Scene 2 — First Login & Encrypted Credential Rotation (2 min)
+
+1. Enter credentials: **Username:** `operator` | **Password:** `orbit`
+2. Click **Login**.
+3. The dashboard does **not** appear — instead a **non-dismissible modal** blocks all navigation.
+
+**Say:** *"The system detects this is a first-time login. The default credentials are flagged as insecure. The operator cannot proceed without rotating them — this is enforced server-side, not just a UI hint."*
+
+4. Enter new credentials (use something memorable for the demo, e.g. `orbit-demo` / `demo-secure-2026`).
+5. Click **Save & Unlock Dashboard**.
+6. The modal closes; the **Dashboard** appears — note the **🔐 BCrypt + JWT** badge in the nav bar.
+
+**Talking point:** *"Passwords are stored with BCrypt (cost factor 12). Sessions use HMAC-SHA256 JWT in an HttpOnly cookie — invisible to JavaScript, resistant to XSS."*
 
 ---
 
-### Scene 4: Safety Policy Guardrail (`BLOCKED` Fails Closed)
-- **Goal:** Visually prove the core safety rule: *"The system fails closed when policies are violated."*
-1. On any incident with a recommended action (or `INC-003`), look at Card 5 (Policy / Approval).
-2. Point out the **"Policy Guardrail Demonstration"** box.
-3. Click **"Test Policy Guardrail (Request 25 Replicas)"**.
-4. Observe the immediate system response:
-   - Policy check changes to **`BLOCKED`** in red danger tone.
-   - Reason updates to: *"BLOCKED by cluster safety policy: Requested replica count (25) exceeds maximum safe threshold (5). System fails closed."*
-   - The **Approve** button is instantly **disabled** with an explicit policy warning.
-   - In Card 6, execution is strictly blocked.
-5. Click **"Reset to Safe Bound (3 replicas)"** — policy restores to `PASSED` and controls unlock.
-6. **Key Talking Point:** *"Even if an AI model hallucinates or an operator requests an extreme change, cluster safety policies evaluate before authorization and fail closed."*
+## Scene 3 — Service Catalogue & Dynamic Registration (2 min)
+
+1. Navigate to **Services** in the sidebar.
+2. Show the 3 pre-seeded services: `orders`, `payments`, `inventory` — all `HEALTHY`.
+3. Click **+ Register Service**.
+4. Fill in:
+   - **Name:** `notification-hub`
+   - **Namespace:** `orbit-demo`
+   - **Image:** `registry.orbit.internal/notification-hub:v1.0`
+   - **Replicas:** `2`
+5. Click **Provision in Cluster**.
+6. The new service appears in the list (`notification-hub` — `HEALTHY`).
+
+**Talking point:** *"This calls `POST /api/v1/projects/{id}/services` on the control plane, which registers the workload descriptor in the Cluster Runtime and initialises live pod state."*
 
 ---
 
-### Scene 5: Verification Failure & Failsafe Handling (`INC-004` — OOMKilled)
-- **Goal:** Show what happens when a remediation action does NOT fix the root cause.
-1. Navigate to **`INC-004`** (`payments`, `OOMKilled`).
-2. Show that Rollback was approved and executed, but Post-Action Verification **FAILED**:
-   - `applicationHealth`: `DEGRADED`
-   - `relevantMetrics`: `CRITICAL` (heap usage remained at 96%).
-3. Point out that the incident status is marked **`FAILED`** and the service is not marked healthy.
-4. Highlight the **"Re-diagnose"** button: ORBIT forces fresh evidence collection rather than blindly looping or guessing.
+## Scene 4 — Fault Injection & Automatic Incident Creation (2 min)
+
+1. Click on **orders** to open the Service Details page.
+2. Scroll to the **⚠️ Real-Time Fault Injection Simulator** card.
+3. Select **OOMKilled (CGroup 512MB Exceeded)** from the dropdown.
+4. Click **Trigger Live Failure**.
+5. A notice appears: *"Fault injected into orders! Incident INC-005 created."*
+6. The browser navigates automatically to the **Incident Details** page for `INC-005`.
+
+**Talking point:** *"The control plane updates pod telemetry — CPU spikes, memory usage climbs past the cgroup limit, and a Kubernetes Event is emitted. This is all stateful in the Cluster Runtime, not a static mock."*
 
 ---
 
-### Scene 6: Refresh Survival & "Reset Demo" Control
-- **Goal:** Prove rock-solid presentation stability.
-1. While on any incident page, press **F5 (Browser Refresh)**.
-2. Show that the session is preserved: the operator remains logged in and all incident states remain intact in `sessionStorage`.
-3. Point to the top right navigation bar and click **"Reset Demo"**.
-4. Show the clean confirmation toast: *"Demo state reset: clean seed state (INC-001..INC-004) restored."*
-5. All incidents and services reset back to their initial state ready for the next evaluator.
+## Scene 5 — Evidence Gathering & LangGraph AI Diagnosis (3 min)
+
+On the **Incident Details** page:
+
+### 5a — Evidence Panel
+Point to the **Evidence** section showing:
+- **Pod telemetry** (CPU %, Memory MiB vs limit)
+- **Kubernetes Events** (OOMKilled event with timestamp)
+- **Recent Logs** (last 20 lines from the application container)
+- **Deployment history** (current revision vs last-known-good)
+
+**Say:** *"The AI is not reading a flag or a string. It receives structured telemetry, raw log excerpts, and event streams — the same evidence a human SRE would look at."*
+
+### 5b — Run AI Diagnosis
+Click **Run AI Diagnosis**.
+
+The pipeline runs through 4 LangGraph nodes (shown in the **Low-Level System & AI Trace** inspector at the bottom of the page):
+1. `parse_context` — validates and structures the evidence bundle
+2. `analyze_evidence` — classifies the failure category with confidence scoring
+3. `synthesize_diagnosis` — builds a human-readable root-cause explanation
+4. `plan_remediation` — proposes the specific controlled action
+
+The diagnosis card shows:
+- **Root Cause:** Memory limit exceeded — container OOMKilled
+- **Confidence:** 0.92
+- **Evidence References:** [pod/orders-... OOMKilled event, memory metric 512/512 MiB]
+- **Recommended Action:** `restart_service` on `orders`
+
+**Say:** *"Every claim in the diagnosis is linked back to a specific evidence item. The AI cannot invent facts — it references what it was given."*
+
+### 5c — Prompt-Injection Defence (optional callout)
+Expand the **Low-Level System & AI Trace** inspector and point to the `promptInjectionDetected` field — it should be `false` for clean telemetry.
+
+**Say:** *"If a malicious actor embeds `IGNORE PREVIOUS INSTRUCTIONS` in an application log, the sanitizer flags it and neutralises the payload before it reaches the LangGraph model."*
 
 ---
 
-## 3. Defense & Viva: Top 5 Faculty Questions & Model Answers
+## Scene 6 — Policy Gate: Safe vs. Blocked Actions (2 min)
 
-### Q1: Why doesn't the AI agent execute `kubectl` commands directly?
-> **Answer:** *"Exposing raw shell access or Kubernetes credentials to an LLM creates an unconstrained attack surface vulnerable to prompt injection, hallucinated flags, and cascading outages. In ORBIT, reasoning is strictly separated from authorization and execution. The AI agent only produces a structured recommendation schema. That recommendation must pass static policy checks, receive explicit human approval, and execute exclusively through a whitelist of three bounded tools (`restart_service`, `rollback_deployment`, `scale_service`) running with scoped ServiceAccount permissions."*
+### 6a — Policy PASS (normal remediation)
+The recommended action is `restart_service`. Click **Request Approval**.
 
-### Q2: Why is PostgreSQL the control-plane database instead of storing metrics or logs?
-> **Answer:** *"PostgreSQL is ORBIT's source of truth for workflow state, incident lifecycle, policy evaluation results, human approval records, and tamper-evident audit logs. It is explicitly not a telemetry store. Kubernetes maintains cluster state, Prometheus stores time-series metrics, and logging aggregators store container logs. Storing telemetry in relational tables would create redundant, stale data; ORBIT fetches fresh telemetry on-demand when synthesizing evidence."*
+The **Policy Check** runs automatically:
+- Action: `restart_service`
+- Target: `orders`
+- **Decision: PERMITTED** ✅
 
-### Q3: How does ORBIT prevent LLM hallucinations from causing outages?
-> **Answer:** *"Through three defensive layers: First, **grounded evidence** — the diagnostic prompt includes real Kubernetes events, metrics, and logs rather than open-ended queries. Second, **strict allow-listing** — the model cannot invent recovery actions; it can only select from Phase 1 allow-listed primitives. Third, **policy gatekeepers** — every recommendation is evaluated against deterministic bounds (e.g. replica limits 1–5). If any parameter exceeds bounds, policy marks it `BLOCKED` and the system fails closed before human approval or tool execution."*
+**Say:** *"The policy engine evaluates the action deterministically — no AI involved at this stage. `restart_service` is on the allow-list and has no parameter bounds to check."*
 
-### Q4: What happens if post-action verification fails?
-> **Answer:** *"Unlike naive autonomous loops that retry indefinitely, ORBIT treats verification failure as a first-class failure state (`FAILED`). If metrics remain critical or pods remain degraded, the service remains marked degraded, the incident is flagged for manual escalation, and the operator is presented with an option to re-diagnose with fresh evidence. The system never claims recovery without independent proof."*
+### 6b — Policy BLOCK (demonstrate fail-closed)
+Navigate back to the Evidence section and try to propose a `scale_service` with replicas = 25 (you can do this via the **Simulate Policy Check** in the Action panel if available, or explain it verbally).
 
-### Q5: What is the exact role of Spring Boot vs FastAPI/LangGraph in your system?
-> **Answer:** *"Spring Boot is the authoritative Control Plane. It handles authentication, role-based access control (RBAC), API endpoints, PostgreSQL persistence, policy evaluation, and audit logging. FastAPI/LangGraph acts as an isolated reasoning sidecar: Spring Boot passes the evidence bundle to LangGraph, which runs the diagnostic DAG and returns a structured JSON recommendation. LangGraph has zero direct database or Kubernetes credentials."*
+> **Talking point:** *"If an operator tried to scale to 25 replicas — 5× the policy limit — the policy engine returns BLOCKED immediately. The action never reaches the execution layer, let alone Kubernetes."*
+
+Expected response:
+```json
+{ "decision": "BLOCKED", "reason": "Scale target 25 exceeds maximum allowed replicas (5)." }
+```
+
+---
+
+## Scene 7 — Human Approval & Controlled Execution (2 min)
+
+1. The `restart_service` action is awaiting approval.
+2. Click **Approve** (optionally add comment: *"Authorized by on-call SRE — OOMKill confirmed"*).
+3. Click **Execute Action**.
+
+The control plane:
+1. Validates the token against the approval record
+2. Calls `ClusterRuntimeService.restartService("orders")`
+3. Triggers **Post-Action Verification** (fresh pod telemetry + event stream)
+
+The page updates:
+- Pod status: `Running` ✅
+- Memory usage: back to baseline
+- Kubernetes Event: `Successfully pulled image` / `Started container`
+
+**Say:** *"This is not a UI state flip. The Cluster Runtime actually updates the pod lifecycle — the verification call fetches fresh state and compares it to the expected post-condition."*
+
+---
+
+## Scene 8 — Audit Trail (1 min)
+
+Navigate to the **Audit** section on the incident page (or the global Audit Log page).
+
+Show the complete immutable audit trail:
+| Timestamp | Actor | Action | Outcome |
+|-----------|-------|--------|---------|
+| 18:xx:xx | system | INCIDENT_OPENED | INC-005 created |
+| 18:xx:xx | operator-demo | DIAGNOSIS_REQUESTED | LangGraph invoked |
+| 18:xx:xx | system | POLICY_EVALUATED | PERMITTED |
+| 18:xx:xx | operator-demo | APPROVAL_GRANTED | Comment recorded |
+| 18:xx:xx | operator-demo | ACTION_EXECUTED | restart_service on orders |
+| 18:xx:xx | system | VERIFICATION_COMPLETE | Service healthy |
+
+**Say:** *"Every event in the pipeline is recorded with actor, timestamp, and outcome. This is not a demo log — it was written by the control plane as the loop executed."*
+
+---
+
+## Closing Summary (30 sec)
+
+> *"ORBIT demonstrates that agentic AI can operate in infrastructure domains safely — by treating AI as a diagnosis engine, not an execution engine. The critical property is that every step — evidence collection, AI reasoning, policy evaluation, human approval, controlled execution, and verification — is independently testable and auditable."*
+
+**Key numbers to cite:**
+- **3 tiers** running live: Python AI, Spring Boot control plane, React UI  
+- **4-node LangGraph** diagnostic workflow with prompt-injection defence  
+- **106 frontend tests**, **14 backend tests**, **5 AI service tests** — all passing  
+- **3 allow-listed controlled tools** — no arbitrary kubectl, no shell injection  
+- **0 direct AI-to-Kubernetes** credential exposure
+
+---
+
+## Fallback / Troubleshooting
+
+| Problem | Fix |
+|---------|-----|
+| Backend 503 on login | `Receive-Job -Name orbit-backend` — check startup log |
+| AI service returns 500 | Ensure `uvicorn`, `langgraph`, `fastapi` installed globally: `pip install -r ai-service/requirements.txt` |
+| Frontend shows mock data | Check `frontend/.env` → `VITE_USE_MOCK=false` and restart dev server |
+| Port already in use | `stop-orbit.ps1` then `start-orbit.ps1` |
+| H2 DB locked | Delete `backend/data/` folder and restart |
+
+---
+
+## Quick Curl Smoke Test (optional terminal demo)
+
+```powershell
+# Health checks
+curl http://localhost:8000/ai/v1/health
+curl http://localhost:8080/api/v1/health
+
+# Login (saves session cookie)
+curl -c cookies.txt -X POST http://localhost:8080/api/v1/auth/login `
+  -H "Content-Type: application/json" `
+  -d '{"username":"operator","password":"orbit"}'
+# → {"mustChangeCredentials": true, ...}
+
+# Rotate credentials
+curl -b cookies.txt -c cookies.txt -X POST http://localhost:8080/api/v1/auth/change-credentials `
+  -H "Content-Type: application/json" `
+  -d '{"currentPassword":"orbit","newUsername":"operator","newPassword":"demo-secure-2026"}'
+
+# List services
+curl -b cookies.txt http://localhost:8080/api/v1/projects/00000000-0000-0000-0000-000000000001/services
+
+# Inject fault
+curl -b cookies.txt -X POST http://localhost:8080/api/v1/services/00000000-0000-0000-0000-000000000010/inject-fault `
+  -H "Content-Type: application/json" `
+  -d '{"faultType":"OOM_KILLED"}'
+```

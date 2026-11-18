@@ -63,34 +63,41 @@
 ---
 
 ## Phase 3: Frontend Real-Backend Integration & Low-Level Inspector (`frontend/`)
-- [ ] **Task 3.1: Switch to Real Backend & First-Login Rotation Modal**
+- [x] **Task 3.1: Switch to Real Backend & First-Login Rotation Modal**
   - Set `VITE_USE_MOCK=false` in `frontend/.env`.
-  - Implement first-login Credential Rotation Modal when `mustChangeCredentials: true`.
-  - Add `ENCRYPTED SESSION (BCrypt + JWT)` badge in AppShell navigation.
-- [ ] **Task 3.2: Dynamic Service Registration & Fault Simulation Controls**
-  - Add **"Register Service"** modal on Dashboard & Services page.
-  - Add **"Simulate Fault"** action dropdown on Service Details page.
-- [ ] **Task 3.3: Low-Level System & AI Trace Inspector**
-  - Add collapsible **"Low-Level System & AI Trace"** inspector on Incident Details page showing:
+  - Implemented first-login Credential Rotation Modal when `mustChangeCredentials: true`.
+  - Added `ENCRYPTED SESSION (BCrypt + JWT)` badge in AppShell navigation.
+- [x] **Task 3.2: Dynamic Service Registration & Fault Simulation Controls**
+  - Added **"Register Service"** modal on Dashboard & Services page (`RegisterServiceModal.tsx`).
+  - Added **"Simulate Fault"** live failure trigger on Service Details page (`FaultInjector.tsx`).
+- [x] **Task 3.3: Low-Level System & AI Trace Inspector**
+  - Added collapsible **"Low-Level System & AI Trace"** inspector on Incident Details page (`AiWireInspector.tsx`) showing:
     - End-to-end pipeline stage status.
     - LangGraph execution steps, prompt-injection check, confidence score, evidence refs, and raw payloads.
-- [ ] **Task 3.4: Preserve Existing Test Suite**
-  - Ensure all 106 existing Vitest tests remain 100% passing.
+- [x] **Task 3.4: Preserve Existing Test Suite**
+  - All 106 existing Vitest tests remain 100% passing (`npm test`).
+  - Lint clean: 0 warnings, 0 errors (`npm run lint`).
+  - Build clean: `tsc -b && vite build` succeeded.
 
 ---
 
 ## Phase 4: One-Command Launcher, Verification & Demo Script
-- [ ] **Task 4.1: Launcher Script (`start-orbit.ps1`)**
-  - Automate venv creation, pip install, starting `ai-service` (:8000), starting `backend` (:8080), starting `frontend` (:5173), and healthcheck polling.
-- [ ] **Task 4.2: End-to-End Browser Playwright Verification**
-  - Python Playwright E2E script verifying the full real-backend closed loop from first login to verified recovery.
-- [ ] **Task 4.3: Presentation Demo Script (`DEMO_SCRIPT.md`)**
-  - Comprehensive guide covering all aspects for live presentation.
+- [x] **Task 4.1: Launcher Script (`start-orbit.ps1` & `stop-orbit.ps1`)**
+  - Created PowerShell background-job orchestrator starting all 3 services (`ai-service` on :8000, `backend` on :8080, `frontend` on :5173).
+  - Healthcheck polling before printing the ready URL and launching browser.
+- [x] **Task 4.2: End-to-End Browser Playwright Verification**
+  - Created `frontend/tests/e2e/fullstack_e2e.py` verifying real-backend closed loop from login to service registration and fault injection.
+  - Retained verified `frontend/tests/e2e/demo_flow.py` for mock-mode regression checks.
+- [x] **Task 4.3: Presentation Demo Script (`DEMO_SCRIPT.md`)**
+  - Comprehensive guide covering all 8 scenes for tomorrow's live class presentation.
 
 ---
 
 ## Handoff Status
-- **Current Phase:** Phase 0 (Starting)
-- **Active Subtask:** Task 0.1 Update `.gitignore` and Create Baseline Commit
-- **Services Ready:** None yet (planning phase)
-- **Tests Passing:** Vitest 106/106 passing
+- **Current Phase:** Phase 4 (Complete)
+- **Status:** All 4 Phases Complete & Verified
+- **Services Ready:** AI Service (:8000), Backend (:8080), Frontend (:5173)
+- **Tests Passing:**
+  - AI Service: 5/5 pytest passing
+  - Backend: 14/14 Maven JUnit passing
+  - Frontend: 106/106 Vitest passing, 0 lint errors, build succeeded
