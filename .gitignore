@@ -68,6 +68,9 @@ docker-compose.override.yml
 build/
 dist/
 out/
+data/
+*.mv.db
+*.trace.db
 
 # Agent sessions and temporary files
 .agents/
