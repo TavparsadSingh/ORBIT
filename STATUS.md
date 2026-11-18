@@ -121,19 +121,26 @@ All decisions are frozen in `docs/DECISION_LOG.md`. Key highlights:
 
 ## Last Updated
 
-- 2026-10-10 — opencode-chrome-devtools plugin patched (native WebSocket in `CDPClient`); browser tools validated end-to-end in real OpenCode host incl. mock-credential login E2E. Prior: 2026-10-07 React frontend foundation + Phase 1 incident workflow delivered and verified
+- 2026-11-18 — Class demo build complete. Frontend demo build fully delivered and verified end-to-end. 4 git commits on `main`. See `DEMO_BUILD_CHECKLIST.md` for full details.
+  - P0: `sessionStorage` state+auth persistence (F5 survival), Reset Demo button, AuditSection flash fix.
+  - P1: NL Intent / Incident Simulator Modal, Policy BLOCKED guardrail demo, `DEMO_SCRIPT.md`.
+  - E2E: Python Playwright 9/9 checks passed; 6 screenshots in `docs/demo-screenshots/`; 106/106 unit tests; 0 lint errors; build clean.
+- 2026-10-10 — opencode-chrome-devtools plugin patched (native WebSocket in `CDPClient`); browser tools validated end-to-end in real OpenCode host incl. mock-credential login E2E.
 
 ## Next AI Agent Task
 
-Set up the Python AI service (Week 1 roadmap item 2).
+**Option A (Class Demo Tomorrow):** No code changes needed. The frontend demo build is complete. Run the app with:
+```powershell
+npm --prefix frontend run dev
+# Open http://localhost:5173 in browser
+# Follow DEMO_SCRIPT.md scene-by-scene
+```
 
-**Scope:** scaffold `ai-service/` (Python + FastAPI + LangGraph) per `docs/TECH_STACK.md` and `docs/AGENT_SPECIFICATION.md`; it implements the diagnosis/recommendation contract the backend calls (§16–§18 of `docs/API_AND_TOOLS.md`) and has no execution authority (AGENTS.md).
+**Option B (Post-Demo, Week 1 Continuation):** Set up the Python AI service.
+
+**Scope:** scaffold `ai-service/` (Python + FastAPI + LangGraph) per `docs/TECH_STACK.md` and `docs/AGENT_SPECIFICATION.md`; implements diagnosis/recommendation contract (§16–§18 of `docs/API_AND_TOOLS.md`); no execution authority (AGENTS.md).
 
 **Read first:**
 1. `docs/DEVELOPMENT_ROADMAP.md` (Week 1 section)
 2. `docs/AGENT_SPECIFICATION.md`
 3. `docs/TECH_STACK.md`
-
-**Then verify:** service starts, health endpoint responds, tests pass, no secrets in `git status`.
-
-Alternative next tasks from Week 1: backend implementation of the documented REST endpoints (would let the frontend switch from mock to `VITE_USE_MOCK=false`), initial CI workflow (GitHub Actions), basic service-to-service communication.

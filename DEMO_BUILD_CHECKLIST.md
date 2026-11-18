@@ -64,21 +64,26 @@
 ---
 
 ## Phase 3: Comprehensive WebApp & Regression Verification
-- [ ] **Task 3.1: Python Playwright E2E Browser Test**
+- [x] **Task 3.1: Python Playwright E2E Browser Test**
   - **Files:** `frontend/tests/e2e/demo_flow.py`
-  - Verify app launch, login, navigation, F5 refresh state persistence, new incident creation, full closed loop, policy blocking, and reset demo.
-  - Capture clean screenshots into `docs/demo-screenshots/` (`01-dashboard.png`, `02-nl-intent-modal.png`, `03-policy-blocked.png`, `04-approved-action.png`, `05-verified-recovery.png`, `06-audit-trail.png`).
-- [ ] **Task 3.2: Full Quality Gate Verification**
-  - Run fresh `npm test` (all tests passing).
-  - Run fresh `npm run lint` (0 errors, 0 warnings).
-  - Run fresh `npm run build` (clean TypeScript compilation & Vite bundle).
-  - Verify `git status` clean and create final handoff commit.
+  - Verified app launch, login, navigation, F5 refresh state persistence, new incident creation, full closed loop, policy blocking, and reset demo.
+  - All 9 verification checks passed. Screenshots captured into `docs/demo-screenshots/`: `01-dashboard.png`, `02-nl-intent-modal.png`, `03-policy-blocked.png`, `04-approved-action.png`, `05-verified-recovery.png`, `06-audit-trail.png`.
+- [x] **Task 3.2: Full Quality Gate Verification**
+  - `npm test`: **106/106 tests passing** (12 test files). ✅
+  - `npm run lint`: **0 warnings, 0 errors** (oxlint, 59 files, 116 rules). ✅
+  - `npm run build`: **BUILD SUCCESS** (tsc + vite, dist 345 kB JS / 15 kB CSS). ✅
+  - `git status`: **clean working tree**, final commit `9147d43`. ✅
 
 ---
 
 ## Handoff Status
-- **Current Phase:** Phase 3 (Starting)
-- **Active Subtask:** Task 3.1 Python Playwright E2E Browser Test
-- **Tests Passing:** 106/106 (12 test files)
-- **Files Modified:** `mockApi.ts`, `AuthProvider.tsx`, `AppShell.tsx`, `AuditSection.tsx`, `useAsyncData.ts`, `PolicyApprovalSection.tsx`, `ExecutionSection.tsx`, `DashboardPage.tsx`, `IncidentsPage.tsx`, `IncidentDetailsPage.tsx`, `NewIncidentModal.tsx`, `DEMO_SCRIPT.md`, and 4 test suites.
-- **Verification Evidence:** `vitest run` 106/106 passed; `oxlint` 0 warnings, 0 errors; `vite build` succeeded.
+- **Current Phase:** ✅ COMPLETE — All Phases 0–3 Finished
+- **Active Subtask:** None — Demo build fully complete and committed.
+- **Tests Passing:** 106/106 (12 test files, 0 failing)
+- **Git Commits:** 3 commits on `main` after baseline
+  1. `chore: baseline verified frontend prototype and frozen phase 1 docs`
+  2. `feat: implement P0 live demo persistence, reset control, and audit flash fix`
+  3. `feat: implement NL incident simulator, policy BLOCKED guardrail, and demo script`
+  4. `feat: add E2E Playwright demo verification and capture demo screenshots`
+- **Files Modified:** `mockApi.ts`, `AuthProvider.tsx`, `AppShell.tsx`, `AuditSection.tsx`, `useAsyncData.ts`, `PolicyApprovalSection.tsx`, `ExecutionSection.tsx`, `DashboardPage.tsx`, `IncidentsPage.tsx`, `IncidentDetailsPage.tsx`, `NewIncidentModal.tsx`, `DEMO_SCRIPT.md`, 4 test suites, `frontend/tests/e2e/demo_flow.py`, 6 demo screenshots.
+- **Verification Evidence:** `vitest run` 106/106 passed; `oxlint` 0 warnings, 0 errors; `vite build` exit 0; Playwright E2E all 9 checks passed; `git status` clean.
