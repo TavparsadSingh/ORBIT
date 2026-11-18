@@ -1,9 +1,12 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge } from '../components/Badge'
+import { Button } from '../components/Button'
 import { Card } from '../components/Card'
 import { EmptyState } from '../components/EmptyState'
 import { ErrorState } from '../components/ErrorState'
 import { LoadingState } from '../components/LoadingState'
+import { NewIncidentModal } from '../components/incident/NewIncidentModal'
 import { WorkflowLegend } from '../components/WorkflowLegend'
 import { useAsyncData } from '../hooks/useAsyncData'
 import { api } from '../services/api'
@@ -74,12 +77,13 @@ async function loadDashboard(): Promise<DashboardData> {
 /** UI §5 — counts, service health, active incident, recent actions/outcomes. */
 export default function DashboardPage() {
   const { data, error, loading, reload } = useAsyncData(loadDashboard, 'dashboard')
+  const [showNewModal, setShowNewModal] = useState(false)
 
   if (loading && !data) return <LoadingState message="Loading dashboard…" />
   if (error) return <ErrorState error={error} onRetry={reload} />
   if (!data) return null
 
-  const { services, summaries, approvals, recentActions, recentVerifications } = data
+  const { services, summaries, approvals, recentActions, recentVerifications, projectId } = data
   const active = summaries.filter((summary) => !isTerminal(summary.status))
   const healthy = services.filter((service) => service.status === 'HEALTHY').length
   const degraded = services.filter((service) => service.status === 'DEGRADED').length
@@ -88,10 +92,21 @@ export default function DashboardPage() {
 
   return (
     <div className="page stack">
-      <div className="page-head">
-        <h1>Dashboard</h1>
-        <p className="page-sub">Operational overview — services, incidents, approvals, recovery outcomes.</p>
+      <div className="page-head page-head-row">
+        <div>
+          <h1>Dashboard</h1>
+          <p className="page-sub">Operational overview — services, incidents, approvals, recovery outcomes.</p>
+        </div>
+        <Button variant="primary" onClick={() => setShowNewModal(true)}>
+          + New Incident / NL Intent
+        </Button>
       </div>
+
+      <NewIncidentModal
+        isOpen={showNewModal}
+        onClose={() => setShowNewModal(false)}
+        projectId={projectId ?? 'project-1'}
+      />
 
       <div className="stat-row">
         <Stat label="Services" value={services.length} />

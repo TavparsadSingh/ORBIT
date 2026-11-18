@@ -75,10 +75,21 @@ export function ExecutionSection({ incident, busy, onExecute }: ExecutionSection
       {action.state === 'APPROVED' && (
         <>
           <div className="btn-row">
-            <Button variant="primary" loading={busy} onClick={onExecute}>
+            <Button
+              variant="primary"
+              loading={busy}
+              disabled={action.policy.result === 'BLOCKED'}
+              title={action.policy.result === 'BLOCKED' ? 'Execution blocked by cluster safety policy.' : undefined}
+              onClick={onExecute}
+            >
               Execute Action
             </Button>
           </div>
+          {action.policy.result === 'BLOCKED' && (
+            <p className="callout callout-danger" style={{ marginTop: 8 }}>
+              <strong>Execution Blocked by Policy:</strong> The controlled tool layer refuses execution while policy check is BLOCKED. System fails closed.
+            </p>
+          )}
           <p className="muted">
             Execution runs through the controlled tool layer — the UI never issues arbitrary Kubernetes commands.
           </p>

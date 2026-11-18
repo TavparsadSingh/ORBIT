@@ -41,13 +41,13 @@
 ---
 
 ## Phase 2: P1 Minimum High-Impact Features
-- [ ] **Task 2.1: Natural-Language Intent & Incident Simulator Modal**
+- [x] **Task 2.1: Natural-Language Intent & Incident Simulator Modal**
   - **Files:** `frontend/src/components/incident/NewIncidentModal.tsx`, `frontend/src/pages/DashboardPage.tsx`, `frontend/src/pages/IncidentsPage.tsx`, `frontend/src/services/mock/mockApi.ts`
   - Provide a **"New Incident / NL Intent"** trigger button on both Dashboard and Incidents pages.
   - Modal accepts natural-language operational descriptions (e.g., *"orders service is crash-looping after deploy v2.4"* or *"payments pod hit OOMKilled memory limit"*) OR structured failure class selection (`CrashLoopBackOff`, `OOMKilled`, `ImagePullBackOff`) and target service (`svc-orders`, `svc-payments`, `svc-inventory`).
   - Wire to `api.createIncident()` and automatically navigate to `/incidents/:id` for instant closed-loop demonstration.
   - TDD: Test modal interaction, intent parsing, incident creation, and navigation.
-- [ ] **Task 2.2: Policy Guardrail (`BLOCKED`) Demonstration**
+- [x] **Task 2.2: Policy Guardrail (`BLOCKED`) Demonstration**
   - **Files:** `frontend/src/components/incident/PolicyApprovalSection.tsx`, `frontend/src/services/mock/mockApi.ts`, `frontend/src/components/incident/PolicyApprovalSection.test.tsx`
   - Provide an interactive parameter tester in the Policy/Approval section: test an unsafe request (`scale_service` with `replicas = 25`, exceeding the safe bound `1–5`).
   - When triggered, show `policyStatus: "BLOCKED"` with clear policy violation reason: *"Requested replica count (25) exceeds maximum allowable threshold (5) defined in cluster safety policy. System fails closed."*
@@ -55,7 +55,7 @@
   - Fail closed in `mockApi.executeAction` and `mockApi.approve` if `policy.result === 'BLOCKED'`.
   - Allow reverting to safe parameters to show the complete recovery path.
   - TDD: Test policy blocking, UI disabling, and fail-closed error throwing.
-- [ ] **Task 2.3: Presentation & Viva Script (`DEMO_SCRIPT.md`)**
+- [x] **Task 2.3: Presentation & Viva Script (`DEMO_SCRIPT.md`)**
   - **Files:** `DEMO_SCRIPT.md` in repo root.
   - Part A: 20-second transparency disclaimer (mock API vs full target architecture).
   - Part B: Click-by-click demo walkthrough (`INC-001` rollback gate → New Incident NL Intent → `INC-003` full closed loop → Policy `BLOCKED` guardrail → `INC-004` failed verification).
@@ -77,8 +77,8 @@
 ---
 
 ## Handoff Status
-- **Current Phase:** Phase 2 (Starting)
-- **Active Subtask:** Task 2.1 Natural-Language Intent & Incident Simulator Modal
-- **Tests Passing:** 98/98 (10 test files)
-- **Files Modified:** `mockApi.ts`, `AuthProvider.tsx`, `AppShell.tsx`, `AuditSection.tsx`, `useAsyncData.ts`, `mockApi.storage.test.ts`, `AuditSection.test.tsx`, `AppShell.test.tsx`
-- **Verification Evidence:** `vitest run` passed 98/98; `oxlint` 0 warnings 0 errors; `vite build` 0 errors.
+- **Current Phase:** Phase 3 (Starting)
+- **Active Subtask:** Task 3.1 Python Playwright E2E Browser Test
+- **Tests Passing:** 106/106 (12 test files)
+- **Files Modified:** `mockApi.ts`, `AuthProvider.tsx`, `AppShell.tsx`, `AuditSection.tsx`, `useAsyncData.ts`, `PolicyApprovalSection.tsx`, `ExecutionSection.tsx`, `DashboardPage.tsx`, `IncidentsPage.tsx`, `IncidentDetailsPage.tsx`, `NewIncidentModal.tsx`, `DEMO_SCRIPT.md`, and 4 test suites.
+- **Verification Evidence:** `vitest run` 106/106 passed; `oxlint` 0 warnings, 0 errors; `vite build` succeeded.

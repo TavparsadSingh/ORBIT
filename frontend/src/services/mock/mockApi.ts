@@ -154,6 +154,24 @@ export function resetDemoState(): MockStore {
   return store
 }
 
+export function inferFailureType(description: string): string {
+  const lower = description.toLowerCase()
+  if (lower.includes('crash') || lower.includes('crashloop')) return 'CrashLoopBackOff'
+  if (lower.includes('oom') || lower.includes('memory') || lower.includes('heap')) return 'OOMKilled'
+  if (lower.includes('image') || lower.includes('pull')) return 'ImagePullBackOff'
+  if (lower.includes('latency') || lower.includes('slow')) return 'HighLatency'
+  return 'Under Investigation'
+}
+
+export function setMockActionPolicy(actionId: string, result: 'PASSED' | 'BLOCKED', reason: string): Action {
+  const { action, record } = findAction(actionId)
+  action.policy.result = result
+  action.policy.reason = reason
+  appendAudit(record, `Policy Evaluation ${result}`, reason)
+  saveStore(store)
+  return { ...action }
+}
+
 function requireSession(): User {
   if (!sessionUser) {
     sessionUser = loadInitialUser()
@@ -329,12 +347,13 @@ export const mockApi: OrbitApi = {
       throw new ApiCallError('INVALID_REQUEST', 'description is required.')
     }
     const incidentId = `INC-${pad(store.counters.incident++)}`
+    const failureType = inferFailureType(req.description)
     const record: MockIncidentRecord = {
       id: incidentId,
       serviceId: service.id,
       serviceName: service.name,
       namespace: service.namespace,
-      failureType: 'Under Investigation',
+      failureType,
       source: req.source,
       status: 'INVESTIGATING',
       createdAt: nowIso(),
@@ -489,6 +508,9 @@ export const mockApi: OrbitApi = {
     const { record, approval } = findApproval(approvalId)
     if (approval.status !== 'PENDING') {
       throw new ApiCallError('INVALID_REQUEST', `Approval is already ${approval.status}.`)
+    }
+    if (record.action?.policy.result === 'BLOCKED') {
+      throw new ApiCallError('ACTION_NOT_ALLOWED', 'Cannot approve: policy blocked this action.')
     }
     const comment = req.comment?.trim()
     approval.status = 'APPROVED'

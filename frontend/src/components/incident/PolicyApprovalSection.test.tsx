@@ -121,4 +121,25 @@ describe('PolicyApprovalSection — approval comment preservation', () => {
     expect(onReject).not.toHaveBeenCalled()
     expect(commentBox().value).toBe(exact)
   })
+
+  it('disables the Approve button and shows policy blocked warning when policy is BLOCKED', () => {
+    const onApprove = vi.fn().mockResolvedValue(true)
+    const onReject = vi.fn().mockResolvedValue(false)
+    const incident = makeIncident()
+    incident.action!.policy = {
+      result: 'BLOCKED',
+      approvalRequired: true,
+      reason: 'Requested replica count (25) exceeds maximum allowable threshold (5).',
+    }
+
+    render(<PolicyApprovalSection incident={incident} busyKey={null} onApprove={onApprove} onReject={onReject} />)
+
+    const approveBtn = screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement
+    expect(approveBtn.disabled).toBe(true)
+    expect(screen.getByText(/Execution Blocked by Policy/i)).toBeDefined()
+
+    // Clicking disabled button does not trigger approve callback
+    fireEvent.click(approveBtn)
+    expect(onApprove).not.toHaveBeenCalled()
+  })
 })

@@ -142,7 +142,16 @@ export default function IncidentDetailsPage() {
       <EvidenceSection incident={incident} busy={busyKey === 'evidence'} onCollect={collectEvidence} />
       <DiagnosisSection incident={incident} busy={busyKey === 'diagnosis'} onRequestDiagnosis={requestDiagnosis} />
       <RecommendationSection incident={incident} busy={busyKey === 'recommendation'} onRecommend={recommend} />
-      <PolicyApprovalSection incident={incident} busyKey={busyKey} onApprove={approve} onReject={reject} />
+      <PolicyApprovalSection
+        incident={incident}
+        busyKey={busyKey}
+        onApprove={approve}
+        onReject={reject}
+        onPolicyChange={() => {
+          incidentResource.reload()
+          auditResource.reload()
+        }}
+      />
       <ExecutionSection incident={incident} busy={busyKey === 'execute'} onExecute={execute} />
       <VerificationSection incident={incident} busyKey={busyKey} onVerify={verify} onRediagnose={rediagnose} />
       <AuditSection events={auditResource.data?.events ?? []} loading={auditResource.loading} />

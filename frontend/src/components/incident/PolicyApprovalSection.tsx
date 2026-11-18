@@ -7,12 +7,14 @@ import type { Incident } from '../../services/api/types'
 import { formatDateTime } from '../../utils/format'
 import { statusTone } from '../../utils/status'
 import { actionLabel } from '../../utils/workflow'
+import { setMockActionPolicy } from '../../services/mock/mockApi'
 
 interface PolicyApprovalSectionProps {
   incident: Incident
   busyKey: string | null
   onApprove: (comment: string) => Promise<boolean>
   onReject: (comment: string) => Promise<boolean>
+  onPolicyChange?: () => void
 }
 
 /**
@@ -20,12 +22,32 @@ interface PolicyApprovalSectionProps {
  * Reject controls). The block must never imply the recommendation is
  * authorized — execution stays blocked until a human decides.
  */
-export function PolicyApprovalSection({ incident, busyKey, onApprove, onReject }: PolicyApprovalSectionProps) {
+export function PolicyApprovalSection({ incident, busyKey, onApprove, onReject, onPolicyChange }: PolicyApprovalSectionProps) {
   const [comment, setComment] = useState('')
   const action = incident.action
   const approval = incident.approval
+  const isBlocked = action?.policy.result === 'BLOCKED'
+
+  const toggleGuardrail = () => {
+    if (!action) return
+    if (isBlocked) {
+      setMockActionPolicy(
+        action.id,
+        'PASSED',
+        'PASSED — allow-listed action; parameters within cluster safe bounds (1–5 replicas).',
+      )
+    } else {
+      setMockActionPolicy(
+        action.id,
+        'BLOCKED',
+        'BLOCKED by cluster safety policy: Requested replica count (25) exceeds maximum safe threshold (5). System fails closed.',
+      )
+    }
+    onPolicyChange?.()
+  }
 
   const submit = (decision: 'approve' | 'reject') => {
+    if (decision === 'approve' && isBlocked) return
     const value = comment
     const request = decision === 'approve' ? onApprove(value) : onReject(value)
     void request.then(
@@ -60,7 +82,7 @@ export function PolicyApprovalSection({ incident, busyKey, onApprove, onReject }
         </dd>
         <dt>Policy check</dt>
         <dd>
-          <Badge tone={statusTone(action.policy.result)}>{action.policy.result}</Badge>
+          <Badge tone={isBlocked ? 'danger' : statusTone(action.policy.result)}>{action.policy.result}</Badge>
         </dd>
         <dt>Approval</dt>
         <dd>
@@ -75,6 +97,31 @@ export function PolicyApprovalSection({ incident, busyKey, onApprove, onReject }
       <p className="callout">
         A recommendation is not authorization — the action stays blocked until a human operator approves it.
       </p>
+
+      <div className="guardrail-box">
+        <div className="guardrail-head">
+          <span>Policy Guardrail Demonstration (Cluster Boundary Rule)</span>
+          <Badge tone={isBlocked ? 'danger' : 'ok'}>
+            {isBlocked ? 'POLICY: BLOCKED' : 'POLICY: PASSED'}
+          </Badge>
+        </div>
+        <p className="muted" style={{ fontSize: '12.5px', margin: 0 }}>
+          Test ORBIT&apos;s fail-closed boundary: Requesting <code>scale_service</code> with 25 replicas (safe bound: 1–5).
+        </p>
+        <div className="guardrail-actions">
+          <Button
+            variant={isBlocked ? 'secondary' : 'danger'}
+            onClick={toggleGuardrail}
+          >
+            {isBlocked ? 'Reset to Safe Bound (3 replicas)' : 'Test Policy Guardrail (Request 25 Replicas)'}
+          </Button>
+          <span style={{ fontSize: '12px', color: isBlocked ? 'var(--danger)' : 'var(--text-muted)' }}>
+            {isBlocked
+              ? 'Guardrail active: Reasoning is not authorization. System fails closed.'
+              : 'Cluster safety policy: maximum allowable replicas = 5.'}
+          </span>
+        </div>
+      </div>
 
       {!approval ? (
         <EmptyState title="No approval requested" message="An approval request is created together with the recommendation." />
@@ -97,13 +144,24 @@ export function PolicyApprovalSection({ incident, busyKey, onApprove, onReject }
             placeholder="e.g. Approved after reviewing the evidence."
           />
           <div className="btn-row">
-            <Button variant="primary" loading={busyKey === 'approve'} onClick={() => submit('approve')}>
+            <Button
+              variant="primary"
+              loading={busyKey === 'approve'}
+              disabled={isBlocked || busyKey === 'approve'}
+              title={isBlocked ? 'Approval blocked: action violates cluster safety policy.' : undefined}
+              onClick={() => submit('approve')}
+            >
               Approve
             </Button>
             <Button variant="danger" loading={busyKey === 'reject'} onClick={() => submit('reject')}>
               Reject
             </Button>
           </div>
+          {isBlocked && (
+            <p className="callout callout-danger" style={{ marginTop: 8 }}>
+              <strong>Execution Blocked by Policy:</strong> The approval gate cannot approve this action while the policy check is BLOCKED. System fails closed.
+            </p>
+          )}
         </div>
       ) : (
         <div className="approval-box">
