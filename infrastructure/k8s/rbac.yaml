@@ -1,0 +1,75 @@
+# rbac.yaml — Least-Privilege RBAC for ORBIT Controller
+# Aligned with Threat Model SEC-07: Controlled Tool Execution Boundary
+#
+# DESIGN CONSTRAINTS & THREAT MODEL MITIGATIONS:
+# 1. Scope: Strictly namespace-scoped to 'orbit-demo' (no ClusterRole/ClusterRoleBinding).
+# 2. Permissions granted: ONLY read telemetry (pods, logs, events) and mutate deployments
+#    for the 3 allow-listed tools: restart_service, rollback_deployment, scale_service.
+# 3. Explicitly DENIED by design (omitted entirely):
+#    - NO secrets access (prevents credential exfiltration)
+#    - NO pods/exec or pods/attach (strictly forbids arbitrary shell execution)
+#    - NO node, namespace, or clusterrole manipulation
+#    - NO 'delete' verb on deployments or pods (prevents destructive removal)
+#    - NO arbitrary kubectl command authority
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: orbit-controller-sa
+  namespace: orbit-demo
+  labels:
+    orbit.io/managed-by: orbit
+    orbit.io/component: control-plane
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: orbit-bounded-operator
+  namespace: orbit-demo
+  labels:
+    orbit.io/managed-by: orbit
+    orbit.io/component: control-plane
+rules:
+  # Telemetry collection: read-only access to pods, logs, events, and services
+  - apiGroups: [""]
+    resources:
+      - pods
+      - pods/log
+      - events
+      - services
+    verbs:
+      - get
+      - list
+      - watch
+
+  # Controlled mutations: read & patch deployments and replicasets
+  # Used strictly by:
+  # - restart_service: patch spec.template.metadata.annotations with kubectl.kubernetes.io/restartedAt
+  # - rollback_deployment: patch spec.template with previous replicaSet podTemplateSpec
+  # - scale_service: patch spec.replicas (enforced within bounds 1..5 by PolicyEngine)
+  - apiGroups: ["apps"]
+    resources:
+      - deployments
+      - replicasets
+    verbs:
+      - get
+      - list
+      - watch
+      - patch
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: orbit-bounded-operator-binding
+  namespace: orbit-demo
+  labels:
+    orbit.io/managed-by: orbit
+subjects:
+  - kind: ServiceAccount
+    name: orbit-controller-sa
+    namespace: orbit-demo
+roleRef:
+  kind: Role
+  name: orbit-bounded-operator
+  apiGroup: rbac.authorization.k8s.io

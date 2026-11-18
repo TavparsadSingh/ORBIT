@@ -1,0 +1,9 @@
+# namespace.yaml — Dedicated namespace for ORBIT managed microservices
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: orbit-demo
+  labels:
+    name: orbit-demo
+    orbit.io/managed-by: orbit
+    orbit.io/environment: local-prototype

@@ -1,0 +1,129 @@
+# docker-compose.yml — ORBIT Full-Stack Production & Evaluation Orchestration
+services:
+  # ==============================================================================
+  # 1. PostgreSQL 17 Control-Plane Database
+  # ==============================================================================
+  postgres:
+    image: postgres:17-alpine
+    container_name: orbit-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: orbit_db
+      POSTGRES_USER: orbit_admin
+      POSTGRES_PASSWORD: orbit_secure_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - orbit-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orbit_admin -d orbit_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - orbit-net
+
+  # ==============================================================================
+  # 2. ORBIT Control Plane Backend (Spring Boot 3.5 + Java 21)
+  # ==============================================================================
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: orbit-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/orbit_db
+      SPRING_DATASOURCE_USERNAME: orbit_admin
+      SPRING_DATASOURCE_PASSWORD: orbit_secure_dev_password
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+      ORBIT_AI_SERVICE_URL: http://ai-service:8000
+      ORBIT_SECURITY_JWT_SECRET: "orbit-dev-jwt-secret-key-32-chars-long-at-least!!"
+    ports:
+      - "8080:8080"
+    networks:
+      - orbit-net
+
+  # ==============================================================================
+  # 3. ORBIT AI Service (FastAPI + LangGraph + Ollama Client)
+  # ==============================================================================
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    container_name: orbit-ai-service
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      OLLAMA_MODEL: qwen2.5-coder:7b
+      OLLAMA_TIMEOUT_SECONDS: "25.0"
+    ports:
+      - "8000:8000"
+    networks:
+      - orbit-net
+
+  # ==============================================================================
+  # 4. ORBIT Operator Console (React 19 + TypeScript + Nginx)
+  # ==============================================================================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: orbit-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - ai-service
+    ports:
+      - "5173:5173"
+      - "80:80"
+    networks:
+      - orbit-net
+
+  # ==============================================================================
+  # 5. Prometheus Metrics Engine
+  # ==============================================================================
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: orbit-prometheus
+    restart: unless-stopped
+    volumes:
+      - ./infrastructure/k8s/prometheus-config.yaml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    networks:
+      - orbit-net
+
+  # ==============================================================================
+  # 6. Grafana Observability Dashboards
+  # ==============================================================================
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: orbit-grafana
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=orbit
+      - GF_USERS_ALLOW_SIGN_UP=false
+    ports:
+      - "3000:3000"
+    volumes:
+      - orbit-grafana-data:/var/lib/grafana
+    networks:
+      - orbit-net
+
+networks:
+  orbit-net:
+    name: orbit-network
+    driver: bridge
+
+volumes:
+  orbit-postgres-data:
+  orbit-grafana-data:

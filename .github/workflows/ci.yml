@@ -1,0 +1,146 @@
+name: ORBIT Full-Stack CI Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # ==============================================================================
+  # Job 1: AI Service Tests (Python FastAPI + LangGraph)
+  # ==============================================================================
+  ai-service-test:
+    name: AI Service (Pytest & Injection Defense)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r ai-service/requirements.txt
+
+      - name: Execute Pytest Suite
+        run: |
+          cd ai-service
+          pytest -v
+
+  # ==============================================================================
+  # Job 2: Backend Control Plane Tests (Spring Boot + Java 21)
+  # ==============================================================================
+  backend-test:
+    name: Backend Control Plane (Spring Boot + Security + Policy)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Eclipse Temurin)
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: "temurin"
+          cache: "maven"
+
+      - name: Execute Maven Test Suite
+        run: |
+          cd backend
+          mvn -B test
+
+  # ==============================================================================
+  # Job 3: Frontend Tests & Production Build (React 19 + TypeScript + Vite)
+  # ==============================================================================
+  frontend-test:
+    name: Frontend Operator Console (Vitest + Lint + Vite Build)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Frontend Dependencies
+        run: |
+          cd frontend
+          npm ci
+
+      - name: Run Linter (oxlint)
+        run: |
+          cd frontend
+          npm run lint
+
+      - name: Execute Vitest Suite
+        run: |
+          cd frontend
+          npm test
+
+      - name: Build Production Assets
+        run: |
+          cd frontend
+          npm run build
+
+  # ==============================================================================
+  # Job 4: Kubernetes Manifests & RBAC Least-Privilege Assertion
+  # ==============================================================================
+  k8s-manifest-validate:
+    name: Kubernetes Manifests & Security Assertions (SEC-07)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python for Manifest Validation
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: Validate YAML Manifests Syntax
+        run: |
+          python -c "
+          import yaml, glob
+          for path in glob.glob('infrastructure/**/*.yaml', recursive=True):
+              with open(path) as f:
+                  docs = list(yaml.safe_load_all(f))
+                  assert len(docs) > 0, f'Empty YAML: {path}'
+                  print(f'Valid YAML ({len(docs)} documents): {path}')
+          "
+
+      - name: Assert RBAC Least-Privilege Constraints (SEC-07)
+        run: |
+          python -c "
+          import yaml
+          with open('infrastructure/k8s/rbac.yaml') as f:
+              docs = list(yaml.safe_load_all(f))
+          role = next(d for d in docs if d.get('kind') == 'Role')
+          
+          # Check forbidden resources and verbs
+          all_resources = [r for rule in role['rules'] for r in rule.get('resources', [])]
+          all_verbs = [v for rule in role['rules'] for v in rule.get('verbs', [])]
+          
+          forbidden_resources = ['secrets', 'nodes', 'namespaces', 'clusterroles', 'pods/exec', 'pods/attach']
+          forbidden_verbs = ['delete', 'deletecollection', '*']
+          
+          for fr in forbidden_resources:
+              assert fr not in all_resources, f'SECURITY VIOLATION: {fr} must not be permitted in RBAC!'
+          
+          for fv in forbidden_verbs:
+              assert fv not in all_verbs, f'SECURITY VIOLATION: verb {fv} must not be permitted in RBAC!'
+          
+          print('PASS: All RBAC least-privilege boundary assertions verified (SEC-07).')
+          "
