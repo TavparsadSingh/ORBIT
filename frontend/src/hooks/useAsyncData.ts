@@ -36,6 +36,18 @@ export function useAsyncData<T>(loader: () => Promise<T>, key: string): AsyncRes
   }
 
   useEffect(() => {
+    const handleReset = () => {
+      setVersion((v) => v + 1)
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('orbit:demo-reset', handleReset)
+      return () => {
+        window.removeEventListener('orbit:demo-reset', handleReset)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
     let cancelled = false
     loaderRef.current().then(
       (value) => {

@@ -61,10 +61,103 @@ function nowIso(): string {
   return new Date().toISOString()
 }
 
-let store: MockStore = createMockStore()
-let sessionUser: User | null = null
+export const STORE_STORAGE_KEY = 'orbit_demo_store_v1'
+export const USER_STORAGE_KEY = 'orbit_demo_user_v1'
+
+function getSessionStorage(): Storage | null {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      return window.sessionStorage
+    }
+  } catch {
+    // Restricted or unavailable in environment
+  }
+  return null
+}
+
+function loadInitialStore(): MockStore {
+  const storage = getSessionStorage()
+  if (storage) {
+    try {
+      const serialized = storage.getItem(STORE_STORAGE_KEY)
+      if (serialized) {
+        const parsed = JSON.parse(serialized) as MockStore
+        if (parsed?.projects && parsed?.services && parsed?.incidents && parsed?.audit) {
+          return parsed
+        }
+      }
+    } catch {
+      // Fallback to fresh seed
+    }
+  }
+  const initial = createMockStore()
+  saveStore(initial)
+  return initial
+}
+
+function saveStore(currentStore: MockStore): void {
+  const storage = getSessionStorage()
+  if (storage) {
+    try {
+      storage.setItem(STORE_STORAGE_KEY, JSON.stringify(currentStore))
+    } catch {
+      // Storage quota or restriction
+    }
+  }
+}
+
+function loadInitialUser(): User | null {
+  const storage = getSessionStorage()
+  if (storage) {
+    try {
+      const serialized = storage.getItem(USER_STORAGE_KEY)
+      if (serialized) {
+        return JSON.parse(serialized) as User
+      }
+    } catch {
+      // Ignore
+    }
+  }
+  return null
+}
+
+function saveUser(user: User | null): void {
+  const storage = getSessionStorage()
+  if (storage) {
+    try {
+      if (user) {
+        storage.setItem(USER_STORAGE_KEY, JSON.stringify(user))
+      } else {
+        storage.removeItem(USER_STORAGE_KEY)
+      }
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+let store: MockStore = loadInitialStore()
+let sessionUser: User | null = loadInitialUser()
+
+export function getStoredUser(): User | null {
+  return sessionUser ?? loadInitialUser()
+}
+
+export function clearSessionUser(): void {
+  sessionUser = null
+  saveUser(null)
+}
+
+export function resetDemoState(): MockStore {
+  store = createMockStore()
+  saveStore(store)
+  return store
+}
 
 function requireSession(): User {
+  if (!sessionUser) {
+    sessionUser = loadInitialUser()
+  }
   if (!sessionUser) {
     throw new ApiCallError('FORBIDDEN', 'Authentication required: log in and retry.')
   }
@@ -178,6 +271,7 @@ export const mockApi: OrbitApi = {
       throw new ApiCallError('FORBIDDEN', 'Invalid username or password.')
     }
     sessionUser = { id: 'user-1', username: MOCK_CREDENTIALS.username, role: 'OPERATOR' }
+    saveUser(sessionUser)
     return { user: sessionUser, session: { authenticated: true } }
   },
 
@@ -255,6 +349,7 @@ export const mockApi: OrbitApi = {
     store.incidents.push(record)
     store.audit[incidentId] = []
     appendAudit(record, 'Incident Created', `${req.source} — ${service.name}: ${req.description.trim()}`)
+    saveStore(store)
     return { incidentId, status: record.status }
   },
 
@@ -269,6 +364,7 @@ export const mockApi: OrbitApi = {
       const service = findService(record.serviceId)
       record.evidence = synthesizeEvidence(record, service)
       appendAudit(record, 'Evidence Collected', 'Kubernetes state, events, logs, metrics, deployment')
+      saveStore(store)
     }
     return { incidentId, evidence: record.evidence as EvidenceBundle }
   },
@@ -295,6 +391,7 @@ export const mockApi: OrbitApi = {
     } else {
       appendAudit(record, 'Diagnosis Created', `${diagnosis.diagnosis.category} — confidence ${Math.round(diagnosis.diagnosis.confidence * 100)}%`)
     }
+    saveStore(store)
     return diagnosis
   },
 
@@ -337,6 +434,7 @@ export const mockApi: OrbitApi = {
     appendAudit(record, 'Recommendation Created', `${action.type} target ${action.targetServiceId} — risk ${action.riskLevel}`)
     appendAudit(record, 'Policy Evaluated', `PASSED — ${action.policy.reason}`)
     appendAudit(record, 'Approval Requested', 'Waiting for human approval')
+    saveStore(store)
     return toRecommendationResponse(action)
   },
 
@@ -371,6 +469,7 @@ export const mockApi: OrbitApi = {
     action.updatedAt = nowIso()
     record.status = 'EXECUTED'
     appendAudit(record, 'Action Executed', `Execution SUCCESS — ${action.type} ${action.targetServiceId} (recovery pending verification)`)
+    saveStore(store)
     return { ...action }
   },
 
@@ -402,6 +501,7 @@ export const mockApi: OrbitApi = {
     }
     record.status = 'APPROVED'
     appendAudit(record, 'Approval Granted', comment ? `Approved by ${actor.username}: ${comment}` : `Approved by ${actor.username}`)
+    saveStore(store)
     return { ...approval }
   },
 
@@ -424,6 +524,7 @@ export const mockApi: OrbitApi = {
     record.status = 'REJECTED'
     record.outcome = 'Action rejected by the operator — workflow stopped before execution.'
     appendAudit(record, 'Approval Rejected', comment ? `Rejected by ${actor.username}: ${comment}` : `Rejected by ${actor.username}`)
+    saveStore(store)
     return { ...approval }
   },
 
@@ -469,6 +570,7 @@ export const mockApi: OrbitApi = {
       appendAudit(record, 'Verification Completed', 'INCONCLUSIVE — recovery could not be confirmed')
     }
 
+    saveStore(store)
     return { verificationId: record.verification.verificationId, status: outcome, checks }
   },
 

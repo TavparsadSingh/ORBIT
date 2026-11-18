@@ -11,28 +11,28 @@
 ---
 
 ## Phase 0: Git Safety Baseline (Safe Rollback Checkpoint)
-- [ ] **Task 0.1: Update `.gitignore`**
+- [x] **Task 0.1: Update `.gitignore`**
   - Add `.agents/`, `session-*.md`, `orbit-old-session.json`, `*.pptx`, `*.pdf`, `*.docx`, `node_modules/`, `target/`, `dist/`.
   - Verify `git status` shows only clean project source files.
-- [ ] **Task 0.2: Create Initial Baseline Commit**
+- [x] **Task 0.2: Create Initial Baseline Commit**
   - Commit verified baseline: `chore: baseline verified frontend prototype and frozen phase 1 docs`.
   - Verify clean working tree (`git status` clean).
 
 ---
 
 ## Phase 1: P0 Live-Demo Hazard Fixes
-- [ ] **Task 1.1: `sessionStorage` State & Auth Persistence**
+- [x] **Task 1.1: `sessionStorage` State & Auth Persistence**
   - **Files:** `frontend/src/services/mock/mockApi.ts`, `frontend/src/auth/AuthProvider.tsx`, `frontend/src/services/mock/mockApi.session.test.ts`
   - Persist `MockStore` in `sessionStorage` under `orbit_mock_store`.
   - Persist active `User` session in `sessionStorage` under `orbit_session_user`.
   - Maintain transparent in-memory fallback when `sessionStorage` is unavailable (e.g. Node test environment).
   - TDD: Add tests verifying store state and user persistence across mock reloads when `sessionStorage` is present.
-- [ ] **Task 1.2: Reset Demo Control**
+- [x] **Task 1.2: Reset Demo Control**
   - **Files:** `frontend/src/services/mock/mockApi.ts`, `frontend/src/components/AppShell.tsx`, `frontend/src/components/AppShell.test.tsx`
   - Export a clean `resetDemoState()` helper that wipes `sessionStorage` and restores initial seed (`INC-001`..`INC-004`).
   - Add a subtle, prominent **"Reset Demo"** button in `AppShell.tsx` navigation bar right next to the `mock api` badge.
   - Display a clean confirmation notification/toast when reset is executed.
-- [ ] **Task 1.3: Fix Cosmetic Audit Flash**
+- [x] **Task 1.3: Fix Cosmetic Audit Flash**
   - **Files:** `frontend/src/components/incident/AuditSection.tsx`, `frontend/src/components/incident/AuditSection.test.tsx`
   - Render `<LoadingState>` only when `loading && events.length === 0`.
   - Retain existing `<Timeline>` view during background data refetches so the timeline does not vanish or flicker.
@@ -77,8 +77,8 @@
 ---
 
 ## Handoff Status
-- **Current Phase:** Phase 0 (Starting)
-- **Active Subtask:** Task 0.1 Update `.gitignore`
-- **Tests Passing:** 89/89
-- **Files Modified:** None yet
-- **Verification Evidence:** Pending Phase 0 execution
+- **Current Phase:** Phase 2 (Starting)
+- **Active Subtask:** Task 2.1 Natural-Language Intent & Incident Simulator Modal
+- **Tests Passing:** 98/98 (10 test files)
+- **Files Modified:** `mockApi.ts`, `AuthProvider.tsx`, `AppShell.tsx`, `AuditSection.tsx`, `useAsyncData.ts`, `mockApi.storage.test.ts`, `AuditSection.test.tsx`, `AppShell.test.tsx`
+- **Verification Evidence:** `vitest run` passed 98/98; `oxlint` 0 warnings 0 errors; `vite build` 0 errors.

@@ -1,15 +1,27 @@
+import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth'
 import { env } from '../config/env'
 import { Button } from './Button'
+import { NoticeBar } from './NoticeBar'
+import { resetDemoState } from '../services/mock/mockApi'
 
 export function AppShell() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
+  const [resetNotice, setResetNotice] = useState<string | null>(null)
 
   const handleLogout = () => {
     logout()
     navigate('/login', { replace: true })
+  }
+
+  const handleResetDemo = () => {
+    resetDemoState()
+    setResetNotice('Demo state reset: clean seed state (INC-001..INC-004) restored.')
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('orbit:demo-reset'))
+    }
   }
 
   return (
@@ -33,9 +45,18 @@ export function AppShell() {
         </nav>
         <div className="topbar-right">
           {env.useMock && (
-            <span className="pill pill-mock" title="The UI is running against the in-browser mock API (documented contract)">
-              mock api
-            </span>
+            <>
+              <span className="pill pill-mock" title="The UI is running against the in-browser mock API (documented contract)">
+                mock api
+              </span>
+              <Button
+                variant="ghost"
+                title="Clear sessionStorage and reset mock incidents to initial seed (INC-001..INC-004)"
+                onClick={handleResetDemo}
+              >
+                Reset Demo
+              </Button>
+            </>
           )}
           <span className="user-chip" title="Signed-in operator">
             <span className="user-name">{user?.username}</span>
@@ -47,6 +68,11 @@ export function AppShell() {
         </div>
       </header>
       <main className="main">
+        {resetNotice && (
+          <div style={{ marginBottom: 16 }}>
+            <NoticeBar tone="info" text={resetNotice} onClose={() => setResetNotice(null)} />
+          </div>
+        )}
         <Outlet />
       </main>
       <footer className="footer">

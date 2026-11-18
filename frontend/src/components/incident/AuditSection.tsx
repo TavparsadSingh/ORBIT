@@ -14,9 +14,9 @@ export function AuditSection({ events, loading }: AuditSectionProps) {
   return (
     <Card
       title="8. Audit History"
-      actions={!loading && events.length > 0 ? <span className="muted">{events.length} events</span> : null}
+      actions={events.length > 0 ? <span className="muted">{events.length} events</span> : null}
     >
-      {loading ? (
+      {loading && events.length === 0 ? (
         <LoadingState message="Loading audit history…" />
       ) : events.length === 0 ? (
         <EmptyState title="No audit entries yet" message="Audit events are appended as the workflow progresses." />
