@@ -67,4 +67,6 @@ export const httpApi: OrbitApi = {
   verifyAction: (actionId, req) =>
     request('POST', `/actions/${encodeURIComponent(actionId)}/verify`, req),
   getIncidentAudit: (incidentId) => request('GET', `/incidents/${encodeURIComponent(incidentId)}/audit`),
+  getEvaluationResults: () => request('GET', '/evaluation/results'),
+  runEvaluationBenchmark: () => request('POST', '/evaluation/run'),
 }

@@ -4,6 +4,7 @@ import { RequireAuth } from './auth/RequireAuth'
 import { AppShell } from './components/AppShell'
 import { ThemeProvider } from './theme/ThemeProvider'
 import DashboardPage from './pages/DashboardPage'
+import EvaluationPage from './pages/EvaluationPage'
 import IncidentDetailsPage from './pages/IncidentDetailsPage'
 import IncidentsPage from './pages/IncidentsPage'
 import LoginPage from './pages/LoginPage'
@@ -31,6 +32,7 @@ export default function App() {
                 <Route path="services/:serviceId" element={<ServiceDetailsPage />} />
                 <Route path="incidents" element={<IncidentsPage />} />
                 <Route path="incidents/:incidentId" element={<IncidentDetailsPage />} />
+                <Route path="evaluation" element={<EvaluationPage />} />
                 <Route path="*" element={<NotFoundPage />} />
               </Route>
             </Route>

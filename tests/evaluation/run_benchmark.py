@@ -18,6 +18,13 @@ import sys
 import time
 from typing import Any, Dict, List
 
+# Windows consoles default to cp1252, which cannot encode the ✓ progress markers.
+# Force UTF-8 so a backend-triggered or manual run never fails on console encoding.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 # Add parent directory to path so imports work when executed directly
 current_dir = os.path.dirname(os.path.abspath(__file__))
 if current_dir not in sys.path:

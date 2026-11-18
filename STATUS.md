@@ -2,10 +2,10 @@
 
 ## Current State
 
-- **Phase**: Phase 1 — Semester MVP Full-Stack Prototype
-- **Milestone**: Full-Stack Demonstration Prototype (Class-Demo Ready)
-- **Status**: Operational across all 3 tiers (AI Service, Control Plane Backend, React Frontend)
-- **Verification**: 145/145 tests passing (8 Python pytest, 21 Java JUnit, 116 React Vitest), 0 lint errors, build clean
+- **Phase**: Phase 3 — Final Integration, Pluggable K8s Adapter, Live Evaluation Lab & Demo Readiness
+- **Milestone**: Full-Stack Demonstration Prototype & Evaluation Lab (Class-Demo Ready)
+- **Status**: Operational across all 4 tiers (AI Service, Control Plane Backend, React Frontend, Kubernetes/Evaluation Tier)
+- **Verification**: 163 automated tests passing (8 Python pytest, 31 Java JUnit, 124 React Vitest), 0 lint errors, production build clean
 
 ## Completed Work
 
@@ -42,13 +42,14 @@
   - H2 file-backed runtime persistence at `backend/data/orbitdb.mv.db` (PostgreSQL compatibility mode); `ddl-auto: update`, `flyway.enabled: false`. The PostgreSQL/Flyway path is not active.
   - BCrypt password encryption & HMAC-SHA256 JWT auth with HttpOnly cookie handling
   - First-time login credential rotation gate (enforced server-side by `AuthInterceptor`)
-  - Stateful `ClusterRuntimeService` simulating Kubernetes workloads, pods, events, logs, metrics, and faults. All Kubernetes/telemetry data is in-JVM; live Kind/Minikube and Prometheus integration is not built yet.
+  - Pluggable `ClusterRuntime` interface with two implementations: `ClusterRuntimeService` (default in-JVM stateful simulation, `@Primary`, `@Profile("!k8s")`) and `KubernetesClusterAdapter` (`@Profile("k8s")`) issuing only bounded, allow-listed `kubectl` operations in `orbit-demo` (restart/rollback/scale 1–5) and failing closed (`503 KUBERNETES_UNAVAILABLE`, `INCONCLUSIVE` verification) without a cluster
+  - Evaluation API: `GET /api/v1/evaluation/results` (benchmark JSON, per-scenario breakdown, embedded fallback) and OPERATOR/ADMIN-only `POST /api/v1/evaluation/run` (standalone benchmark via the project venv, UTF-8 safe)
   - Deterministic `PolicyEngine` (scale bounds 1–5, allow-list enforcement)
   - Controlled execution layer (`restart_service`, `rollback_deployment`, `scale_service`) with mandatory post-action verification
   - 3-valued verification outcome (`SUCCESS` / `FAILED` / `INCONCLUSIVE`) with `verifyMode` override (`AUTO`, `SIMULATE_FAILED`, `SIMULATE_INCONCLUSIVE`) and a persistence-aware `PERSISTENT_OOM` fault that survives remediation
   - Role-restricted approvals (`OPERATOR` / `ADMIN`; `VIEWER` → `403 ROLE_NOT_AUTHORIZED`), unauthenticated `401`, unapproved execution `403 APPROVAL_REQUIRED`
   - Live service summary telemetry (`cpuPercent`, `memoryUsageMb`, `memoryLimitMb`, `restartCount`, `readyReplicas`, `desiredReplicas`) for UI polling
-  - 21/21 JUnit tests passing
+  - 31/31 JUnit tests passing
 - [x] React 19 Frontend (`frontend/` on `:5173`):
   - Configured for real backend integration (`VITE_USE_MOCK=false`)
   - Non-dismissible First-Login Credential Rotation Modal (`RotateCredentialsModal.tsx`)
@@ -58,12 +59,14 @@
   - Dark-first SRE console theme with persisted light/dark toggle (`localStorage` key `orbit-theme`, default `dark`)
   - Live telemetry UI: `LIVE TELEMETRY • 3s` pill with pulsing dot + pause/resume polling of `GET /projects/{projectId}/services`, CPU/memory utilization bars, restart counters
   - Terminal-style Kubernetes event and container log viewer with `ERROR` / `WARN` / `OOMKilled` / `BackOff` highlighting
-  - Single API abstraction for every call — `changeCredentials`, `createService`, `injectFault` moved off ad-hoc `fetch` into `OrbitApi` / `httpApi` / `mockApi`
-  - 116/116 Vitest tests passing (includes `httpApi` contract tests), 0 oxlint warnings/errors, production build clean
+  - Single API abstraction for every call — `changeCredentials`, `createService`, `injectFault`, `getEvaluationResults`, `runEvaluationBenchmark` live in `OrbitApi` / `httpApi` / `mockApi`
+  - **Evaluation Lab** (`/evaluation`): dark-mode research dashboard with ORBIT-vs-baseline callouts, eight side-by-side metric bars, five-scenario breakdown, and a loading-state “Re-Run Live Benchmark (N=150 Trials)” action
+  - 124/124 Vitest tests passing (includes `httpApi` contract, mock evaluation, and Evaluation Lab tests), 0 oxlint warnings/errors, production build clean
 - [x] Launcher & Demo Orchestration:
-  - `start-orbit.ps1` one-command launcher with service healthcheck polling
+  - `start-orbit.ps1` one-command launcher with service healthcheck polling and automatic preference for `ai-service\.venv\Scripts\python.exe` (system `python` fallback)
   - `stop-orbit.ps1` clean shutdown script
   - `DEMO_SCRIPT.md` 8-scene live presentation script
+  - `TOMORROW_DEMO_AND_VIVA_GUIDE.md` 2-minute startup checklist, 7-minute click-by-click demo flow, and top-8 faculty viva answers
   - E2E Playwright verification scripts (`frontend/tests/e2e/`)
 
 ## Blockers
@@ -72,9 +75,9 @@
 
 ## Next Recommended Tasks
 
-1. Run live demonstration during class using `DEMO_SCRIPT.md`.
-2. Phase 2 expansion: Connect real local Kubernetes cluster (Kind/Minikube) replacing `ClusterRuntimeService`.
-3. Integrate live Prometheus/Grafana metrics scrapers for production observability.
+1. Run the live demonstration using `TOMORROW_DEMO_AND_VIVA_GUIDE.md` (and `DEMO_SCRIPT.md` for the longer version).
+2. Validate the `k8s` profile against a live Kind cluster using `infrastructure/kind/` + `infrastructure/k8s/rbac.yaml` (the adapter is implemented and unit-tested; the class demo uses the simulation).
+3. Integrate live Prometheus/Grafana scrapers and replace the H2 demo store with the PostgreSQL/Flyway path after reconciling `V1__initial_schema.sql` with the JPA entities.
 
 ## Recent Changes
 
@@ -127,6 +130,13 @@ All decisions are frozen in `docs/DECISION_LOG.md`. Key highlights:
 
 ## Last Updated
 
+- 2026-11-18 — Phase 3 Final Integration, Pluggable K8s Adapter, Evaluation Lab & Demo Readiness (`feat(phase-3)`):
+  - **Workstream 3A (Hygiene & docs)**: working tree reconciled; single unified Phase 1+2+3 snapshot in `STATUS.md`; new `PHASE_3_FINAL_CHECKLIST.md`.
+  - **Workstream 3B (Pluggable runtime)**: extracted `ClusterRuntime`; `ClusterRuntimeService` is `@Primary @Profile("!k8s")`; new `KubernetesClusterAdapter` (`@Profile("k8s")`) performs bounded, namespace-scoped, allow-listed `kubectl` operations (restart/rollback/scale 1–5) with 8 s timeout, no shell, fail-closed `503 KUBERNETES_UNAVAILABLE` and `INCONCLUSIVE` verification. Unit-tested through a stubbed `kubectl` seam (7 tests).
+  - **Workstream 3C (Evaluation Lab)**: `GET /api/v1/evaluation/results` serves the benchmark JSON plus a computed per-scenario breakdown and 150-trial metadata (embedded fallback included); OPERATOR/ADMIN-only `POST /api/v1/evaluation/run` executes the standalone benchmark via the project venv. New dark-mode `/evaluation` page with callout cards, eight A/B/C metric bars, scenario table, and loading-state re-run. Also fixed a Windows cp1252 crash in `run_benchmark.py` (UTF-8 stdout/stderr + `PYTHONIOENCODING` in the controller).
+  - **Workstream 3D (Launcher)**: `start-orbit.ps1` now prefers `ai-service\.venv\Scripts\python.exe` and reports the selected interpreter.
+  - **Workstream 3E (Demo readiness)**: added `TOMORROW_DEMO_AND_VIVA_GUIDE.md` (2-minute startup, 7-minute click flow, top-8 viva Q&A, troubleshooting).
+  - **Verified**: 8/8 pytest, 31/31 JUnit, 124/124 Vitest, oxlint clean, production build clean; standalone benchmark regenerated successfully (150 evaluated trials across 3 systems).
 - 2026-11-18 — Phase 2 Infrastructure, Microservices, CI/CD & Quantitative Evaluation (`feat(phase-2)`):
   - **Workstream 2A (Demo Microservices)**: 3 containerized Python FastAPI services (`orders-service`, `payments-service`, `inventory-service`) under `services/` exporting Prometheus `/metrics`, `/health` (liveness/readiness), metadata `/api/info`, and dynamic fault injection `/admin/fault` supporting `healthy`, `crash` (CrashLoopBackOff), `oom` (OOMKilled), and `latency`. Pinned Dockerfiles with non-root user and healthchecks.
   - **Workstream 2B (Kubernetes & Observability)**: 3-node local Kind cluster config (`infrastructure/kind/kind-config.yaml`), `orbit-demo` namespace, least-privilege RBAC Role & RoleBinding (`infrastructure/k8s/rbac.yaml`) strictly enforcing SEC-07 boundary (no exec, no secrets, no deletes), resource-bounded Deployment & Service manifests (`infrastructure/k8s/deployments.yaml`), Prometheus scrape config (`infrastructure/k8s/prometheus-config.yaml`), and importable Grafana dashboard (`infrastructure/k8s/grafana-dashboard.json`).
@@ -152,13 +162,12 @@ All decisions are frozen in `docs/DECISION_LOG.md`. Key highlights:
 
 ## Next AI Agent Task
 
-**Class demo:** Launch the full stack with `start-orbit.ps1` (AI service `:8000`, backend `:8080`, frontend `:5173`) and follow `DEMO_SCRIPT.md` scene-by-scene.
+**Class demo:** Launch the full stack with `start-orbit.ps1` (AI service `:8000`, backend `:8080`, frontend `:5173`) and follow `TOMORROW_DEMO_AND_VIVA_GUIDE.md`; use `DEMO_SCRIPT.md` for the longer version.
 
-**After the demo (remaining Phase 1 work):**
-1. Replace `ClusterRuntimeService` with a live Kind/Minikube + Prometheus adapter behind the same interface (report §A2). Kubernetes/telemetry today is entirely in-JVM.
-2. Store and validate the AI-proposed recommendation instead of recomputing it in `IncidentController`.
-3. Add GitHub Actions CI and the reproducible evaluation harness.
-4. Re-enable the PostgreSQL/Flyway path only after reconciling `V1__initial_schema.sql` with the JPA entities.
+**After the demo:**
+1. Exercise the `k8s` Spring profile against a live Kind cluster (`infrastructure/kind/` + `infrastructure/k8s/rbac.yaml`) and validate the bounded adapter end-to-end; add live Prometheus scraping (today's default runtime is in-JVM simulation).
+2. Persist and validate the AI-proposed recommendation instead of recomputing it in `IncidentController`.
+3. Re-enable the PostgreSQL/Flyway path only after reconciling `V1__initial_schema.sql` with the JPA entities.
 
 **Read first:**
 1. `ORBIT_COMPREHENSIVE_STATUS_AND_VISION_REPORT.md`

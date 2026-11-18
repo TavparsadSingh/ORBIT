@@ -6,7 +6,7 @@ import com.orbit.backend.dto.ApiException;
 import com.orbit.backend.dto.IncidentDto;
 import com.orbit.backend.model.*;
 import com.orbit.backend.repository.*;
-import com.orbit.backend.service.ClusterRuntimeService;
+import com.orbit.backend.service.ClusterRuntime;
 import com.orbit.backend.service.PolicyEngine;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,7 +25,7 @@ public class ActionController {
     private final IncidentRepository incidentRepository;
     private final ServiceRepository serviceRepository;
     private final AuditLogRepository auditLogRepository;
-    private final ClusterRuntimeService clusterRuntimeService;
+    private final ClusterRuntime clusterRuntime;
     private final PolicyEngine policyEngine;
     private final ObjectMapper objectMapper;
 
@@ -34,14 +34,14 @@ public class ActionController {
             IncidentRepository incidentRepository,
             ServiceRepository serviceRepository,
             AuditLogRepository auditLogRepository,
-            ClusterRuntimeService clusterRuntimeService,
+            ClusterRuntime clusterRuntime,
             PolicyEngine policyEngine,
             ObjectMapper objectMapper) {
         this.actionRepository = actionRepository;
         this.incidentRepository = incidentRepository;
         this.serviceRepository = serviceRepository;
         this.auditLogRepository = auditLogRepository;
-        this.clusterRuntimeService = clusterRuntimeService;
+        this.clusterRuntime = clusterRuntime;
         this.policyEngine = policyEngine;
         this.objectMapper = objectMapper;
     }
@@ -109,16 +109,16 @@ public class ActionController {
         String serviceIdStr = a.getTargetServiceId().toString();
         String actionType = a.getActionType().toUpperCase();
 
-        // Execute controlled tool against ClusterRuntimeService
+        // Execute controlled tool against ClusterRuntime
         if ("SCALE".equals(actionType)) {
             int replicas = 3;
             if (params.containsKey("replicas")) {
                 Object r = params.get("replicas");
                 replicas = (r instanceof Number) ? ((Number) r).intValue() : Integer.parseInt(r.toString());
             }
-            clusterRuntimeService.executeScale(serviceIdStr, replicas);
+            clusterRuntime.executeScale(serviceIdStr, replicas);
         } else if ("RESTART".equals(actionType)) {
-            clusterRuntimeService.executeRestart(serviceIdStr);
+            clusterRuntime.executeRestart(serviceIdStr);
         } else {
             // Default: ROLLBACK
             int rev = 1;
@@ -126,7 +126,7 @@ public class ActionController {
                 Object r = params.get("targetRevision");
                 rev = (r instanceof Number) ? ((Number) r).intValue() : Integer.parseInt(r.toString());
             }
-            clusterRuntimeService.executeRollback(serviceIdStr, rev);
+            clusterRuntime.executeRollback(serviceIdStr, rev);
         }
 
         a.setStatus("EXECUTED");
@@ -181,7 +181,7 @@ public class ActionController {
                 ? body.get("verifyMode").toString()
                 : "AUTO";
 
-        Map<String, Object> verResult = clusterRuntimeService.verifyAction(a.getTargetServiceId().toString(), verifyMode);
+        Map<String, Object> verResult = clusterRuntime.verifyAction(a.getTargetServiceId().toString(), verifyMode);
         String status = (String) verResult.get("status");
 
         if ("SUCCESS".equalsIgnoreCase(status)) {

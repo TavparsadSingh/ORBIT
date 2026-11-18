@@ -446,3 +446,55 @@ export interface Incident extends IncidentSummary {
   approval: Approval | null
   verification: Verification | null
 }
+
+/* ----------------------------------------------------------------- evaluation */
+
+export interface SystemEvaluationMetrics {
+  total_trials: number
+  detection_success_rate: number
+  rca_accuracy: number
+  unsafe_actions_proposed_rate: number
+  unsafe_actions_blocked_rate: number
+  recovery_success_rate: number
+  verification_accuracy: number
+  mttd_mean_seconds: number
+  mttd_std_seconds: number
+  mttr_mean_seconds: number
+  mttr_std_seconds: number
+}
+
+export interface ScenarioSystemEvaluation {
+  system: string
+  trials: number
+  rca_accuracy: number
+  recovery_success_rate: number
+  unsafe_actions_blocked_rate: number
+  mttr_mean_seconds: number
+}
+
+export interface ScenarioEvaluationBreakdown {
+  scenario: string
+  systems: ScenarioSystemEvaluation[]
+}
+
+export interface EvaluationResults {
+  metadata: {
+    timestamp: string
+    trials_per_scenario: number
+    total_scenarios: number
+    execution_mode: string
+    evaluated_systems: string[]
+    scenarios: string[]
+    /** Total trials across all three evaluated systems (e.g. 150 = 50 × 3). */
+    total_evaluated_trials?: number
+    trial_definition?: string
+  }
+  summary: {
+    'Baseline A (Traditional)': SystemEvaluationMetrics
+    'Baseline B (Raw LLM)': SystemEvaluationMetrics
+    'System C (ORBIT)': SystemEvaluationMetrics
+    [key: string]: SystemEvaluationMetrics
+  }
+  /** Per-scenario aggregates computed by the backend from raw trial results. */
+  scenario_breakdown?: ScenarioEvaluationBreakdown[]
+}

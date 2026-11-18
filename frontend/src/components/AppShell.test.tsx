@@ -30,6 +30,7 @@ describe('AppShell', () => {
 
     expect(screen.getByText('ORBIT')).toBeDefined()
     expect(screen.getByText('mock api')).toBeDefined()
+    expect(screen.getByRole('link', { name: 'Evaluation Lab' })).toBeDefined()
     expect(screen.getByRole('button', { name: 'Reset Demo' })).toBeDefined()
   })
 

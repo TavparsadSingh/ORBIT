@@ -1,5 +1,7 @@
 package com.orbit.backend.service;
 
+import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -8,7 +10,9 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Service
-public class ClusterRuntimeService {
+@Primary
+@Profile("!k8s")
+public class ClusterRuntimeService implements ClusterRuntime {
 
     public static class K8sEventRecord {
         private String time;

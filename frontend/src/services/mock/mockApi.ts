@@ -24,6 +24,7 @@ import {
   toRecommendationResponse,
 } from './data'
 import type { MockIncidentRecord, MockStore } from './data'
+import { createEvaluationSnapshot } from './evaluationData'
 
 /**
  * In-browser implementation of the documented ORBIT API contract.
@@ -726,5 +727,18 @@ export const mockApi: OrbitApi = {
     findIncident(incidentId)
     const events: AuditEvent[] = (store.audit[incidentId] ?? []).map((event) => ({ ...event }))
     return { events }
+  },
+
+  async getEvaluationResults() {
+    requireSession()
+    await delay(READ_DELAY)
+    return createEvaluationSnapshot()
+  },
+
+  async runEvaluationBenchmark() {
+    requireSession()
+    // Mirrors a full standalone benchmark execution in the browser mock.
+    await delay(EXECUTE_DELAY * 3)
+    return createEvaluationSnapshot(new Date().toISOString())
   },
 }

@@ -7,7 +7,7 @@ import com.orbit.backend.dto.IncidentDto;
 import com.orbit.backend.model.*;
 import com.orbit.backend.repository.*;
 import com.orbit.backend.service.AiClientService;
-import com.orbit.backend.service.ClusterRuntimeService;
+import com.orbit.backend.service.ClusterRuntime;
 import com.orbit.backend.service.PolicyEngine;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -31,7 +31,7 @@ public class IncidentController {
     private final ActionRepository actionRepository;
     private final ApprovalRepository approvalRepository;
     private final AuditLogRepository auditLogRepository;
-    private final ClusterRuntimeService clusterRuntimeService;
+    private final ClusterRuntime clusterRuntime;
     private final AiClientService aiClientService;
     private final PolicyEngine policyEngine;
     private final ObjectMapper objectMapper;
@@ -44,7 +44,7 @@ public class IncidentController {
             ActionRepository actionRepository,
             ApprovalRepository approvalRepository,
             AuditLogRepository auditLogRepository,
-            ClusterRuntimeService clusterRuntimeService,
+            ClusterRuntime clusterRuntime,
             AiClientService aiClientService,
             PolicyEngine policyEngine,
             ObjectMapper objectMapper) {
@@ -55,7 +55,7 @@ public class IncidentController {
         this.actionRepository = actionRepository;
         this.approvalRepository = approvalRepository;
         this.auditLogRepository = auditLogRepository;
-        this.clusterRuntimeService = clusterRuntimeService;
+        this.clusterRuntime = clusterRuntime;
         this.aiClientService = aiClientService;
         this.policyEngine = policyEngine;
         this.objectMapper = objectMapper;
@@ -109,7 +109,7 @@ public class IncidentController {
         dto.setDescription(inc.getDescription());
 
         // Embedded Evidence
-        dto.setEvidence(clusterRuntimeService.gatherEvidenceBundle(inc.getServiceId().toString()));
+        dto.setEvidence(clusterRuntime.gatherEvidenceBundle(inc.getServiceId().toString()));
 
         // Embedded Diagnosis
         diagnosisRepository.findByIncidentId(inc.getId()).ifPresent(d -> {
@@ -202,7 +202,7 @@ public class IncidentController {
 
         // Embedded Verification
         if ("RESOLVED".equalsIgnoreCase(inc.getStatus()) || "VERIFIED".equalsIgnoreCase(inc.getStatus()) || "FAILED".equalsIgnoreCase(inc.getStatus())) {
-            Map<String, Object> ver = clusterRuntimeService.verifyAction(inc.getServiceId().toString());
+            Map<String, Object> ver = clusterRuntime.verifyAction(inc.getServiceId().toString());
             dto.setVerification(new IncidentDto.VerificationDto(
                     (String) ver.get("verificationId"),
                     (String) ver.get("status"),
@@ -261,7 +261,7 @@ public class IncidentController {
             @PathVariable String incidentId,
             @RequestBody(required = false) Map<String, Object> req) {
         IncidentEntity inc = findIncident(incidentId);
-        Map<String, Object> bundle = clusterRuntimeService.gatherEvidenceBundle(inc.getServiceId().toString());
+        Map<String, Object> bundle = clusterRuntime.gatherEvidenceBundle(inc.getServiceId().toString());
 
         AuditLogEntity audit = new AuditLogEntity(
                 UUID.randomUUID(),
@@ -283,7 +283,7 @@ public class IncidentController {
         ServiceEntity svc = serviceRepository.findById(inc.getServiceId()).orElse(null);
         String svcName = (svc != null) ? svc.getName() : "orders";
 
-        Map<String, Object> evidence = clusterRuntimeService.gatherEvidenceBundle(inc.getServiceId().toString());
+        Map<String, Object> evidence = clusterRuntime.gatherEvidenceBundle(inc.getServiceId().toString());
         Map<String, Object> incMap = Map.of(
                 "id", inc.getIncidentNumber(),
                 "service", svcName,

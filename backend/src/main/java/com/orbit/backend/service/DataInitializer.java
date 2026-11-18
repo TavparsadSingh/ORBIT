@@ -23,7 +23,7 @@ public class DataInitializer implements ApplicationRunner {
     private final ServiceRepository serviceRepository;
     private final DeploymentRepository deploymentRepository;
     private final PasswordEncoder passwordEncoder;
-    private final ClusterRuntimeService clusterRuntimeService;
+    private final ClusterRuntime clusterRuntime;
 
     public DataInitializer(
             UserRepository userRepository,
@@ -31,13 +31,13 @@ public class DataInitializer implements ApplicationRunner {
             ServiceRepository serviceRepository,
             DeploymentRepository deploymentRepository,
             PasswordEncoder passwordEncoder,
-            ClusterRuntimeService clusterRuntimeService) {
+            ClusterRuntime clusterRuntime) {
         this.userRepository = userRepository;
         this.projectRepository = projectRepository;
         this.serviceRepository = serviceRepository;
         this.deploymentRepository = deploymentRepository;
         this.passwordEncoder = passwordEncoder;
-        this.clusterRuntimeService = clusterRuntimeService;
+        this.clusterRuntime = clusterRuntime;
     }
 
     @Override
@@ -72,7 +72,7 @@ public class DataInitializer implements ApplicationRunner {
         } else {
             // Re-register existing services in cluster simulator
             for (ServiceEntity s : serviceRepository.findAll()) {
-                clusterRuntimeService.registerWorkload(
+                clusterRuntime.registerWorkload(
                         s.getId().toString(),
                         s.getName(),
                         s.getNamespace(),
@@ -98,7 +98,7 @@ public class DataInitializer implements ApplicationRunner {
         );
         deploymentRepository.save(deployment);
 
-        clusterRuntimeService.registerWorkload(
+        clusterRuntime.registerWorkload(
                 id.toString(),
                 name,
                 namespace,

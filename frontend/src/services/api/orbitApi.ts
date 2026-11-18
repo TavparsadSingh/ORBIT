@@ -8,6 +8,7 @@ import type {
   CreateIncidentResponse,
   CreateServiceRequest,
   Diagnosis,
+  EvaluationResults,
   EvidenceRequest,
   EvidenceResponse,
   Incident,
@@ -73,4 +74,8 @@ export interface OrbitApi {
   verifyAction(actionId: string, req?: VerifyActionRequest): Promise<VerificationResponse>
   /** §15.1 GET /incidents/{incidentId}/audit */
   getIncidentAudit(incidentId: string): Promise<AuditResponse>
+  /** GET /evaluation/results — Phase 2/3 empirical benchmark results */
+  getEvaluationResults(): Promise<EvaluationResults>
+  /** POST /evaluation/run — trigger live benchmark re-run */
+  runEvaluationBenchmark(): Promise<EvaluationResults>
 }

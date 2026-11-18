@@ -1,0 +1,33 @@
+package com.orbit.backend.service;
+
+import java.util.Collection;
+import java.util.Map;
+
+/**
+ * Pluggable cluster execution and evidence collection interface.
+ * Implemented by:
+ * - {@link ClusterRuntimeService} / SimulatedClusterRuntime: in-JVM stateful simulation for testing and demos
+ * - {@link KubernetesClusterAdapter}: real Kubernetes controller invoking bounded kubectl/API in orbit-demo
+ */
+public interface ClusterRuntime {
+
+    Collection<ClusterRuntimeService.ClusterWorkload> getAllWorkloads();
+
+    ClusterRuntimeService.ClusterWorkload getWorkload(String serviceId);
+
+    void registerWorkload(String serviceId, String serviceName, String namespace, String image, int desiredReplicas);
+
+    ClusterRuntimeService.ClusterWorkload injectFault(String serviceId, String faultType);
+
+    void executeRestart(String serviceId);
+
+    void executeRollback(String serviceId, int targetRevision);
+
+    void executeScale(String serviceId, int targetReplicas);
+
+    Map<String, Object> gatherEvidenceBundle(String serviceId);
+
+    Map<String, Object> verifyAction(String serviceId);
+
+    Map<String, Object> verifyAction(String serviceId, String verifyMode);
+}

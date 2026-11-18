@@ -52,18 +52,30 @@ function Wait-ForHealth([string]$url, [string]$name, [int]$TimeoutSec = 60) {
 # ------------------------------------------------------------------
 Write-Step "Checking prerequisites..."
 
+$aiServiceDir = Join-Path $Root "ai-service"
+$venvPython   = Join-Path $aiServiceDir ".venv\Scripts\python.exe"
+if (Test-Path $venvPython) {
+    $pythonExe = $venvPython
+} else {
+    $pythonExe = "python"
+}
+
 # Prerequisite version checks — temporarily relax error preference so that
 # tools like `java -version` (which write to stderr) don't throw NativeCommandError
 $savedEAP = $ErrorActionPreference
 $ErrorActionPreference = "SilentlyContinue"
 
-# Python
-$pyOut = & python --version 2>&1
+# Python (prefer the project venv so the demo does not depend on manual activation)
+$pyOut = & $pythonExe --version 2>&1
 if ($LASTEXITCODE -eq 0) {
-    Write-Ok "Python: $pyOut"
+    if (Test-Path $venvPython) {
+        Write-Ok "Python: $pyOut (project venv: ai-service\.venv)"
+    } else {
+        Write-Ok "Python: $pyOut (system python — no ai-service\.venv found)"
+    }
 } else {
     $ErrorActionPreference = $savedEAP
-    Write-Fail "Python not found. Install Python 3.10+ and ensure it is on PATH."
+    Write-Fail "Python not found. Install Python 3.10+, or create ai-service\.venv with dependencies installed."
     exit 1
 }
 
@@ -110,19 +122,18 @@ try {
 # ------------------------------------------------------------------
 Write-Step "Starting AI Service (FastAPI + LangGraph) on :8000 ..."
 
-$aiServiceDir = Join-Path $Root "ai-service"
 if (-not (Test-Path $aiServiceDir)) {
     Write-Fail "ai-service/ directory not found at $aiServiceDir"
     exit 1
 }
 
 $aiJob = Start-Job -Name "orbit-ai" -ScriptBlock {
-    param($dir)
+    param($dir, $python)
     Set-Location $dir
-    & python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 2>&1
-} -ArgumentList $aiServiceDir
+    & $python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 2>&1
+} -ArgumentList $aiServiceDir, $pythonExe
 
-Write-Ok "AI service process started (Job ID: $($aiJob.Id))"
+Write-Ok "AI service process started (Job ID: $($aiJob.Id), interpreter: $pythonExe)"
 
 # ------------------------------------------------------------------
 # 2. Start Spring Boot Backend on :8080

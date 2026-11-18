@@ -45,6 +45,9 @@ export function AppShell() {
           <NavLink to="/incidents" className={({ isActive }) => (isActive ? 'navlink navlink-active' : 'navlink')}>
             Incidents
           </NavLink>
+          <NavLink to="/evaluation" className={({ isActive }) => (isActive ? 'navlink navlink-active' : 'navlink')}>
+            Evaluation Lab
+          </NavLink>
         </nav>
         <div className="topbar-right">
           <button

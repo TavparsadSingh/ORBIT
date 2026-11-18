@@ -4,6 +4,7 @@ import com.orbit.backend.dto.ApiException;
 import com.orbit.backend.dto.ProjectServiceDto;
 import com.orbit.backend.model.*;
 import com.orbit.backend.repository.*;
+import com.orbit.backend.service.ClusterRuntime;
 import com.orbit.backend.service.ClusterRuntimeService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -23,19 +24,19 @@ public class ServiceController {
     private final DeploymentRepository deploymentRepository;
     private final IncidentRepository incidentRepository;
     private final AuditLogRepository auditLogRepository;
-    private final ClusterRuntimeService clusterRuntimeService;
+    private final ClusterRuntime clusterRuntime;
 
     public ServiceController(
             ServiceRepository serviceRepository,
             DeploymentRepository deploymentRepository,
             IncidentRepository incidentRepository,
             AuditLogRepository auditLogRepository,
-            ClusterRuntimeService clusterRuntimeService) {
+            ClusterRuntime clusterRuntime) {
         this.serviceRepository = serviceRepository;
         this.deploymentRepository = deploymentRepository;
         this.incidentRepository = incidentRepository;
         this.auditLogRepository = auditLogRepository;
-        this.clusterRuntimeService = clusterRuntimeService;
+        this.clusterRuntime = clusterRuntime;
     }
 
     @GetMapping("/projects/{projectId}/services")
@@ -47,7 +48,7 @@ public class ServiceController {
         }
 
         List<ProjectServiceDto.ServiceSummaryDto> dtos = services.stream().map(s -> {
-            ClusterRuntimeService.ClusterWorkload w = clusterRuntimeService.getWorkload(s.getId().toString());
+            ClusterRuntimeService.ClusterWorkload w = clusterRuntime.getWorkload(s.getId().toString());
             String status = (w != null) ? w.getStatus() : s.getStatus();
             if (w == null) {
                 return new ProjectServiceDto.ServiceSummaryDto(s.getId().toString(), s.getName(), s.getNamespace(), status);
@@ -75,7 +76,7 @@ public class ServiceController {
         ServiceEntity s = serviceRepository.findById(sId)
                 .orElseThrow(() -> new ApiException("NOT_FOUND", "Service not found.", HttpStatus.NOT_FOUND));
 
-        ClusterRuntimeService.ClusterWorkload w = clusterRuntimeService.getWorkload(s.getId().toString());
+        ClusterRuntimeService.ClusterWorkload w = clusterRuntime.getWorkload(s.getId().toString());
         String currentStatus = (w != null) ? w.getStatus() : s.getStatus();
         int replicas = (w != null) ? w.getDesiredReplicas() : 1;
         int readyReplicas = (w != null) ? w.getReadyReplicas() : 1;
@@ -142,7 +143,7 @@ public class ServiceController {
         DeploymentEntity d = new DeploymentEntity(UUID.randomUUID(), sId, 1, null, image, replicas, replicas);
         deploymentRepository.save(d);
 
-        clusterRuntimeService.registerWorkload(sId.toString(), name, namespace, image, replicas);
+        clusterRuntime.registerWorkload(sId.toString(), name, namespace, image, replicas);
 
         return getService(sId.toString());
     }
@@ -156,7 +157,7 @@ public class ServiceController {
                 .orElseThrow(() -> new ApiException("NOT_FOUND", "Service not found.", HttpStatus.NOT_FOUND));
 
         String faultType = (req.getFaultType() != null) ? req.getFaultType().trim().toUpperCase() : "CRASH_LOOP_BACKOFF";
-        ClusterRuntimeService.ClusterWorkload w = clusterRuntimeService.injectFault(s.getId().toString(), faultType);
+        ClusterRuntimeService.ClusterWorkload w = clusterRuntime.injectFault(s.getId().toString(), faultType);
         if (w == null) {
             throw new ApiException("NOT_FOUND", "Workload not found in cluster runtime.", HttpStatus.NOT_FOUND);
         }
