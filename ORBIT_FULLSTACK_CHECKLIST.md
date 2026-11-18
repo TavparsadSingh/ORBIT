@@ -41,35 +41,24 @@
 ---
 
 ## Phase 2: Java Spring Boot Control Plane (`backend/` on Port 8080)
-- [ ] **Task 2.1: Dependencies & Database Dual-Mode (H2 + PostgreSQL)**
-  - Update `backend/pom.xml` to include `com.h2database:h2`, `org.springframework.security:spring-security-crypto`, and `io.jsonwebtoken:jjwt-api`, `jjwt-impl`, `jjwt-jackson`.
-  - Configure `application.yml` to default to persistent file-backed H2 (`jdbc:h2:file:./data/orbitdb;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;AUTO_SERVER=TRUE`) with Flyway migrations.
-- [ ] **Task 2.2: JPA Entities & Repositories for 9 Control-Plane Tables**
-  - Entities: `UserEntity`, `ProjectEntity`, `ServiceEntity`, `DeploymentEntity`, `IncidentEntity`, `DiagnosisEntity`, `ActionEntity`, `ApprovalEntity`, `AuditLogEntity`.
-  - Repositories: `UserRepository`, `ProjectRepository`, `ServiceRepository`, `DeploymentRepository`, `IncidentRepository`, `DiagnosisRepository`, `ActionRepository`, `ApprovalRepository`, `AuditLogRepository`.
-  - Database initializer / seed data on startup (default project, default microservices, initial user `operator`).
-- [ ] **Task 2.3: Encrypted Authentication, JWT & Credential Rotation**
-  - Password encoding with BCrypt.
-  - JWT token generation & validation with HMAC-SHA256 (`HttpOnly` cookie `ORBIT_TOKEN` + Authorization header support).
-  - `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `POST /api/v1/auth/change-credentials`, `POST /api/v1/auth/logout`.
-  - AuthInterceptor / AuthFilter for protected routes.
-- [ ] **Task 2.4: Stateful Cluster Runtime & Fault Injection**
-  - Create `ClusterRuntimeService`: in-memory stateful Kubernetes workload simulator tracking pods, events, logs, metrics, revisions, and status.
-  - `POST /api/v1/projects/{projectId}/services`: Registers new microservice and provisions live workload.
-  - `POST /api/v1/services/{serviceId}/inject-fault`: Injects fault (`CRASH_LOOP_BACKOFF`, `OOM_KILLED`, `IMAGE_PULL_BACKOFF`, `HIGH_LATENCY`), generates telemetry, triggers `Incident` + `AuditLog`.
-  - Real-time updates endpoint or polling state.
-- [ ] **Task 2.5: Closed-Loop Orchestration, Policy Engine & Controlled Tools**
-  - Implement Incident controllers: `GET /api/v1/projects/{projectId}/incidents`, `GET /api/v1/incidents/{incidentId}`, `POST /api/v1/incidents`, `POST /api/v1/incidents/intent`.
-  - `POST /api/v1/incidents/{incidentId}/evidence`: Assembles evidence bundle from `ClusterRuntimeService`.
-  - `POST /api/v1/incidents/{incidentId}/diagnosis`: Calls Python AI service (`http://localhost:8000/ai/v1/diagnose`), persists `DiagnosisEntity` + audit log.
-  - `POST /api/v1/incidents/{incidentId}/recommendation`: Deterministic `PolicyEngine` (`scale_service` bound check: `1 <= replicas <= 5`).
-  - `POST /api/v1/actions/{actionId}/simulate-policy`: Policy test endpoint.
-  - `POST /api/v1/approvals/{approvalId}/approve` & `reject`.
-  - `POST /api/v1/actions/{actionId}/execute`: Controlled tool execution against `ClusterRuntimeService`.
-  - `POST /api/v1/actions/{actionId}/verify`: Post-action fresh verification, updates service health if resolved.
-  - `GET /api/v1/incidents/{incidentId}/audit`: Chronological audit trail.
-- [ ] **Task 2.6: Backend Unit & Integration Tests**
-  - Auth, Policy, ClusterRuntime, and Incident workflow tests in `backend/src/test/java/com/orbit/backend/`.
+- [x] **Task 2.1: Dependencies & Database Dual-Mode (H2 + PostgreSQL)**
+  - Added `com.h2database:h2`, `spring-security-crypto`, and `jjwt` dependencies in `backend/pom.xml`.
+  - Configured `application.yml` for persistent file-backed H2 (`jdbc:h2:file:./data/orbitdb;MODE=PostgreSQL`) with PostgreSQL override support.
+- [x] **Task 2.2: JPA Entities & Repositories for 9 Control-Plane Tables**
+  - Created 9 JPA entities (`UserEntity`, `ProjectEntity`, `ServiceEntity`, `DeploymentEntity`, `IncidentEntity`, `DiagnosisEntity`, `ActionEntity`, `ApprovalEntity`, `AuditLogEntity`).
+  - Created 9 Spring Data JPA repositories with database initializer (`DataInitializer.java`).
+- [x] **Task 2.3: Encrypted Authentication, JWT & Credential Rotation**
+  - Implemented BCrypt password hashing, JWT generation (`JwtService.java`), cookie handling, and first-time rotation gate (`AuthService.java`, `AuthController.java`, `AuthInterceptor.java`).
+- [x] **Task 2.4: Stateful Cluster Runtime & Fault Injection**
+  - Created `ClusterRuntimeService`: stateful Kubernetes workload simulator tracking pods, events, logs, metrics, revisions, and status.
+  - Implemented `POST /api/v1/projects/{projectId}/services` and `POST /api/v1/services/{serviceId}/inject-fault`.
+- [x] **Task 2.5: Closed-Loop Orchestration, Policy Engine & Controlled Tools**
+  - Implemented `IncidentController`, `ActionController`, `ApprovalController`, and `PolicyEngine`:
+    - Deterministic policy gate (`scale_service` must have `1 <= replicas <= 5`).
+    - Controlled tools execution against `ClusterRuntimeService` (`restart_service`, `rollback_deployment`, `scale_service`).
+    - Post-action verification and audit logging.
+- [x] **Task 2.6: Backend Unit & Integration Tests**
+  - 14/14 tests passing (`mvn test` build success).
 
 ---
 

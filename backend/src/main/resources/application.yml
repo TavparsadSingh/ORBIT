@@ -2,12 +2,25 @@ spring:
   application:
     name: orbit-backend
   datasource:
-    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:orbit}
-    username: ${DB_USERNAME:orbit}
-    password: ${DB_PASSWORD}
+    url: ${SPRING_DATASOURCE_URL:jdbc:h2:file:./data/orbitdb;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;AUTO_SERVER=TRUE}
+    username: ${DB_USERNAME:sa}
+    password: ${DB_PASSWORD:}
   jpa:
     hibernate:
-      ddl-auto: validate
+      ddl-auto: update
+    properties:
+      hibernate:
+        format_sql: false
+  flyway:
+    enabled: false
 
 server:
   port: ${SERVER_PORT:8080}
+
+orbit:
+  jwt:
+    secret: ${JWT_SECRET:orbit-agentic-devops-jwt-secret-key-32-chars-min-secure-2026}
+    expiration-ms: 86400000
+  ai-service:
+    base-url: ${AI_SERVICE_BASE_URL:http://localhost:8000}
+

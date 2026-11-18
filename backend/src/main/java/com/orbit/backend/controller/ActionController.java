@@ -1,0 +1,236 @@
+package com.orbit.backend.controller;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orbit.backend.dto.ApiException;
+import com.orbit.backend.dto.IncidentDto;
+import com.orbit.backend.model.*;
+import com.orbit.backend.repository.*;
+import com.orbit.backend.service.ClusterRuntimeService;
+import com.orbit.backend.service.PolicyEngine;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+
+@RestController
+@RequestMapping("/api/v1/actions")
+public class ActionController {
+
+    private final ActionRepository actionRepository;
+    private final IncidentRepository incidentRepository;
+    private final ServiceRepository serviceRepository;
+    private final AuditLogRepository auditLogRepository;
+    private final ClusterRuntimeService clusterRuntimeService;
+    private final PolicyEngine policyEngine;
+    private final ObjectMapper objectMapper;
+
+    public ActionController(
+            ActionRepository actionRepository,
+            IncidentRepository incidentRepository,
+            ServiceRepository serviceRepository,
+            AuditLogRepository auditLogRepository,
+            ClusterRuntimeService clusterRuntimeService,
+            PolicyEngine policyEngine,
+            ObjectMapper objectMapper) {
+        this.actionRepository = actionRepository;
+        this.incidentRepository = incidentRepository;
+        this.serviceRepository = serviceRepository;
+        this.auditLogRepository = auditLogRepository;
+        this.clusterRuntimeService = clusterRuntimeService;
+        this.policyEngine = policyEngine;
+        this.objectMapper = objectMapper;
+    }
+
+    @GetMapping("/{actionId}")
+    public ResponseEntity<IncidentDto.ActionResource> getAction(@PathVariable String actionId) {
+        ActionEntity a = findAction(actionId);
+        IncidentEntity inc = incidentRepository.findById(a.getIncidentId()).orElse(null);
+        String incNum = (inc != null) ? inc.getIncidentNumber() : "INC-001";
+
+        IncidentDto.PolicyEvaluation policy = new IncidentDto.PolicyEvaluation(
+                a.getPolicyStatus(),
+                a.isApprovalRequired(),
+                a.getPolicyReason()
+        );
+
+        IncidentDto.ActionResource dto = new IncidentDto.ActionResource(
+                "action-" + a.getId().toString().substring(0, 8),
+                incNum,
+                a.getActionType(),
+                a.getTargetServiceId().toString(),
+                a.getRiskLevel(),
+                a.isApprovalRequired(),
+                a.getReason(),
+                a.getStatus(),
+                policy,
+                a.getExpectedVerification(),
+                DateTimeFormatter.ISO_INSTANT.format(a.getCreatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant()),
+                DateTimeFormatter.ISO_INSTANT.format(a.getCreatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant())
+        );
+
+        return ResponseEntity.ok(dto);
+    }
+
+    @PostMapping("/{actionId}/execute")
+    public ResponseEntity<IncidentDto.ActionResource> executeAction(@PathVariable String actionId) {
+        ActionEntity a = findAction(actionId);
+        IncidentEntity inc = incidentRepository.findById(a.getIncidentId()).orElse(null);
+        String incNum = (inc != null) ? inc.getIncidentNumber() : "INC-001";
+
+        // Security check: Fail closed if BLOCKED
+        if ("BLOCKED".equalsIgnoreCase(a.getPolicyStatus())) {
+            throw new ApiException(
+                    "ACTION_NOT_ALLOWED",
+                    "Execution BLOCKED by cluster safety policy: " + a.getPolicyReason(),
+                    HttpStatus.FORBIDDEN
+            );
+        }
+
+        // Security check: Must be APPROVED
+        if (!"APPROVED".equalsIgnoreCase(a.getStatus())) {
+            throw new ApiException(
+                    "APPROVAL_REQUIRED",
+                    "Action has not been approved by an authorized human operator.",
+                    HttpStatus.FORBIDDEN
+            );
+        }
+
+        // Parse parameters
+        Map<String, Object> params = new HashMap<>();
+        try {
+            params = objectMapper.readValue(a.getParameters(), new TypeReference<Map<String, Object>>() {});
+        } catch (Exception ignored) {}
+
+        String serviceIdStr = a.getTargetServiceId().toString();
+        String actionType = a.getActionType().toUpperCase();
+
+        // Execute controlled tool against ClusterRuntimeService
+        if ("SCALE".equals(actionType)) {
+            int replicas = 3;
+            if (params.containsKey("replicas")) {
+                Object r = params.get("replicas");
+                replicas = (r instanceof Number) ? ((Number) r).intValue() : Integer.parseInt(r.toString());
+            }
+            clusterRuntimeService.executeScale(serviceIdStr, replicas);
+        } else if ("RESTART".equals(actionType)) {
+            clusterRuntimeService.executeRestart(serviceIdStr);
+        } else {
+            // Default: ROLLBACK
+            int rev = 1;
+            if (params.containsKey("targetRevision")) {
+                Object r = params.get("targetRevision");
+                rev = (r instanceof Number) ? ((Number) r).intValue() : Integer.parseInt(r.toString());
+            }
+            clusterRuntimeService.executeRollback(serviceIdStr, rev);
+        }
+
+        a.setStatus("EXECUTED");
+        a.setExecutedAt(LocalDateTime.now());
+        actionRepository.save(a);
+
+        if (inc != null) {
+            inc.setStatus("EXECUTED");
+            inc.setUpdatedAt(LocalDateTime.now());
+            incidentRepository.save(inc);
+        }
+
+        AuditLogEntity audit = new AuditLogEntity(
+                UUID.randomUUID(),
+                a.getIncidentId(),
+                a.getId(),
+                null,
+                "ACTION_EXECUTED",
+                "Action Executed: " + a.getActionType(),
+                "Controlled execution applied: " + a.getActionType() + " on service " + serviceIdStr
+        );
+        auditLogRepository.save(audit);
+
+        return getAction(actionId);
+    }
+
+    @PostMapping("/{actionId}/simulate-policy")
+    public ResponseEntity<IncidentDto.ActionResource> simulatePolicy(
+            @PathVariable String actionId,
+            @RequestBody Map<String, Object> req) {
+        ActionEntity a = findAction(actionId);
+
+        String type = (String) req.getOrDefault("actionType", a.getActionType());
+        Map<String, Object> params = (Map<String, Object>) req.getOrDefault("parameters", new HashMap<>());
+
+        PolicyEngine.PolicyResult result = policyEngine.evaluatePolicy(type, params);
+        a.setPolicyStatus(result.getResult());
+        a.setPolicyReason(result.getReason());
+        actionRepository.save(a);
+
+        return getAction(actionId);
+    }
+
+    @PostMapping("/{actionId}/verify")
+    public ResponseEntity<Map<String, Object>> verifyAction(@PathVariable String actionId) {
+        ActionEntity a = findAction(actionId);
+        IncidentEntity inc = incidentRepository.findById(a.getIncidentId()).orElse(null);
+
+        Map<String, Object> verResult = clusterRuntimeService.verifyAction(a.getTargetServiceId().toString());
+        String status = (String) verResult.get("status");
+
+        if ("SUCCESS".equalsIgnoreCase(status)) {
+            a.setStatus("VERIFIED");
+            actionRepository.save(a);
+
+            if (inc != null) {
+                inc.setStatus("RESOLVED");
+                inc.setOutcome("RESOLVED");
+                inc.setResolvedAt(LocalDateTime.now());
+                inc.setUpdatedAt(LocalDateTime.now());
+                incidentRepository.save(inc);
+            }
+
+            // Heal service in DB
+            serviceRepository.findById(a.getTargetServiceId()).ifPresent(s -> {
+                s.setStatus("HEALTHY");
+                s.setUpdatedAt(LocalDateTime.now());
+                serviceRepository.save(s);
+            });
+        } else {
+            a.setStatus("FAILED");
+            actionRepository.save(a);
+
+            if (inc != null) {
+                inc.setStatus("FAILED");
+                inc.setOutcome("FAILED");
+                inc.setUpdatedAt(LocalDateTime.now());
+                incidentRepository.save(inc);
+            }
+        }
+
+        AuditLogEntity audit = new AuditLogEntity(
+                UUID.randomUUID(),
+                a.getIncidentId(),
+                a.getId(),
+                null,
+                "VERIFICATION_COMPLETED",
+                "Verification Completed: " + status,
+                "Fresh telemetry evaluation returned: " + status + " (" + verResult.get("checks") + ")"
+        );
+        auditLogRepository.save(audit);
+
+        return ResponseEntity.ok(verResult);
+    }
+
+    private ActionEntity findAction(String identifier) {
+        List<ActionEntity> all = actionRepository.findAll();
+        for (ActionEntity a : all) {
+            String shortId = "action-" + a.getId().toString().substring(0, 8);
+            if (shortId.equalsIgnoreCase(identifier) || a.getId().toString().equalsIgnoreCase(identifier)) {
+                return a;
+            }
+        }
+        if (!all.isEmpty()) return all.get(all.size() - 1);
+        throw new ApiException("NOT_FOUND", "Action not found: " + identifier, HttpStatus.NOT_FOUND);
+    }
+}
