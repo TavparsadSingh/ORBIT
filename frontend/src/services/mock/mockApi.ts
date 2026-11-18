@@ -1,0 +1,482 @@
+import type { OrbitApi } from '../api/orbitApi'
+import type {
+  Action,
+  Approval,
+  AuditEvent,
+  Diagnosis,
+  EvidenceBundle,
+  Incident,
+  IncidentSummary,
+  ServiceDetails,
+  User,
+  VerificationChecks,
+  VerificationStatus,
+} from '../api/types'
+import { ApiCallError } from '../api/types'
+import {
+  buildDiagnosisDetail,
+  buildPolicy,
+  buildRecommendation,
+  createMockStore,
+  MOCK_CREDENTIALS,
+  ROLLBACK_IMAGES,
+  synthesizeEvidence,
+  toRecommendationResponse,
+} from './data'
+import type { MockIncidentRecord, MockStore } from './data'
+
+/**
+ * In-browser implementation of the documented ORBIT API contract.
+ *
+ * Behaviour mirrors docs/API_AND_TOOLS.md: documented endpoints only,
+ * documented error codes (§3.4), allow-list + policy + approval enforcement
+ * before execution (§12.2), fresh post-action verification (§14.1), and a
+ * chronological audit trail (§15.1). All methods require a mock session except
+ * login, so unauthenticated access fails closed just like the real backend.
+ */
+
+const READ_DELAY = 200
+const WRITE_DELAY = 400
+const DIAGNOSIS_DELAY = 600
+const EXECUTE_DELAY = 700
+const VERIFY_DELAY = 900
+
+const ALLOWED_ACTIONS = ['RESTART', 'ROLLBACK', 'SCALE'] as const
+
+const CHECKS_BY_OUTCOME: Record<VerificationStatus, VerificationChecks> = {
+  SUCCESS: { kubernetesHealth: 'HEALTHY', deploymentState: 'AVAILABLE', applicationHealth: 'HEALTHY', relevantMetrics: 'STABLE' },
+  FAILED: { kubernetesHealth: 'HEALTHY', deploymentState: 'AVAILABLE', applicationHealth: 'DEGRADED', relevantMetrics: 'CRITICAL' },
+  INCONCLUSIVE: { kubernetesHealth: 'HEALTHY', deploymentState: 'AVAILABLE', applicationHealth: 'UNKNOWN', relevantMetrics: 'UNKNOWN' },
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function pad(value: number): string {
+  return String(value).padStart(3, '0')
+}
+
+function nowIso(): string {
+  return new Date().toISOString()
+}
+
+let store: MockStore = createMockStore()
+let sessionUser: User | null = null
+
+function requireSession(): User {
+  if (!sessionUser) {
+    throw new ApiCallError('FORBIDDEN', 'Authentication required: log in and retry.')
+  }
+  return sessionUser
+}
+
+function findIncident(incidentId: string): MockIncidentRecord {
+  const record = store.incidents.find((incident) => incident.id === incidentId)
+  if (!record) throw new ApiCallError('NOT_FOUND', `Incident "${incidentId}" was not found.`)
+  return record
+}
+
+function findService(serviceId: string): ServiceDetails {
+  const service = store.services.find((entry) => entry.id === serviceId)
+  if (!service) throw new ApiCallError('NOT_FOUND', `Service "${serviceId}" was not found.`)
+  return service
+}
+
+function findProject(projectId: string): void {
+  if (!store.projects.some((project) => project.id === projectId)) {
+    throw new ApiCallError('NOT_FOUND', `Project "${projectId}" was not found.`)
+  }
+}
+
+function findApproval(approvalId: string): { record: MockIncidentRecord; approval: Approval } {
+  for (const record of store.incidents) {
+    if (record.approval?.id === approvalId) {
+      return { record, approval: record.approval }
+    }
+  }
+  throw new ApiCallError('NOT_FOUND', `Approval "${approvalId}" was not found.`)
+}
+
+function findAction(actionId: string): { record: MockIncidentRecord; action: Action } {
+  for (const record of store.incidents) {
+    if (record.action?.id === actionId) {
+      return { record, action: record.action }
+    }
+  }
+  throw new ApiCallError('NOT_FOUND', `Action "${actionId}" was not found.`)
+}
+
+function appendAudit(record: MockIncidentRecord, label: string, detail?: string): void {
+  const events = store.audit[record.id]
+  events.push({ id: `audit-${events.length + 1}`, timestamp: nowIso(), label, detail })
+}
+
+function toSummary(record: MockIncidentRecord): IncidentSummary {
+  return {
+    id: record.id,
+    serviceId: record.serviceId,
+    serviceName: record.serviceName,
+    namespace: record.namespace,
+    failureType: record.failureType,
+    source: record.source,
+    status: record.status,
+    createdAt: record.createdAt,
+    outcome: record.outcome,
+  }
+}
+
+function toIncident(record: MockIncidentRecord): Incident {
+  return { ...toSummary(record), description: record.description, evidence: record.evidence, diagnosis: record.diagnosis, action: record.action, approval: record.approval, verification: record.verification }
+}
+
+function sortedByCreatedDesc<T extends { createdAt: string }>(items: T[]): T[] {
+  return [...items].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
+}
+
+function makeDiagnosis(record: MockIncidentRecord): Diagnosis {
+  const detail = buildDiagnosisDetail(record)
+  const diagnosis: Diagnosis = {
+    diagnosisId: `diag-${pad(store.counters.diagnosis++)}`,
+    incidentId: record.id,
+    status: 'COMPLETED',
+    diagnosis: detail,
+  }
+  record.diagnosis = diagnosis
+  record.failureType = detail.category
+  record.status = 'DIAGNOSED'
+  record.outcome = undefined
+  return diagnosis
+}
+
+function healService(serviceId: string, actionType: Action['type']): void {
+  const service = store.services.find((entry) => entry.id === serviceId)
+  if (!service) return
+  const iso = nowIso()
+  service.status = 'HEALTHY'
+  service.health.restartsLastHour = 0
+  service.health.lastScannedAt = iso
+  if (actionType === 'ROLLBACK') {
+    const goodImage = ROLLBACK_IMAGES[serviceId]
+    if (goodImage) {
+      service.deployment.previousRevision = service.deployment.revision
+      service.deployment.image = goodImage
+      service.deployment.revision += 1
+    }
+  } else if (actionType === 'SCALE') {
+    service.deployment.replicas += 1
+  }
+  service.deployment.availableReplicas = service.deployment.replicas
+  service.health.readyReplicas = service.deployment.replicas
+  service.deployment.updatedAt = iso
+}
+
+export const mockApi: OrbitApi = {
+  async login(req) {
+    await delay(READ_DELAY)
+    if (req.username !== MOCK_CREDENTIALS.username || req.password !== MOCK_CREDENTIALS.password) {
+      throw new ApiCallError('FORBIDDEN', 'Invalid username or password.')
+    }
+    sessionUser = { id: 'user-1', username: MOCK_CREDENTIALS.username, role: 'OPERATOR' }
+    return { user: sessionUser, session: { authenticated: true } }
+  },
+
+  async getProjects() {
+    requireSession()
+    await delay(READ_DELAY)
+    return { projects: store.projects.map((project) => ({ ...project })) }
+  },
+
+  async getServices(projectId) {
+    requireSession()
+    await delay(READ_DELAY)
+    findProject(projectId)
+    return {
+      services: store.services
+        .filter((service) => service.projectId === projectId)
+        .map((service) => ({ id: service.id, name: service.name, namespace: service.namespace, status: service.status })),
+    }
+  },
+
+  async getService(serviceId) {
+    requireSession()
+    await delay(READ_DELAY)
+    const service = findService(serviceId)
+    return { ...service, deployment: { ...service.deployment }, health: { ...service.health } }
+  },
+
+  async getIncidents(projectId) {
+    requireSession()
+    await delay(READ_DELAY)
+    findProject(projectId)
+    const serviceIds = new Set(
+      store.services.filter((service) => service.projectId === projectId).map((service) => service.id),
+    )
+    return {
+      incidents: sortedByCreatedDesc(store.incidents.filter((incident) => serviceIds.has(incident.serviceId))).map(toSummary),
+    }
+  },
+
+  async getIncident(incidentId) {
+    requireSession()
+    await delay(READ_DELAY)
+    return toIncident(findIncident(incidentId))
+  },
+
+  async createIncident(req) {
+    requireSession()
+    await delay(WRITE_DELAY)
+    findProject(req.projectId)
+    const service = findService(req.serviceId)
+    if (req.source !== 'OPERATOR' && req.source !== 'MONITORING') {
+      throw new ApiCallError('INVALID_REQUEST', 'source must be OPERATOR or MONITORING.')
+    }
+    if (!req.description?.trim()) {
+      throw new ApiCallError('INVALID_REQUEST', 'description is required.')
+    }
+    const incidentId = `INC-${pad(store.counters.incident++)}`
+    const record: MockIncidentRecord = {
+      id: incidentId,
+      serviceId: service.id,
+      serviceName: service.name,
+      namespace: service.namespace,
+      failureType: 'Under Investigation',
+      source: req.source,
+      status: 'INVESTIGATING',
+      createdAt: nowIso(),
+      description: req.description.trim(),
+      expectedVerificationOutcome: 'SUCCESS',
+      evidence: null,
+      diagnosis: null,
+      action: null,
+      approval: null,
+      verification: null,
+    }
+    store.incidents.push(record)
+    store.audit[incidentId] = []
+    appendAudit(record, 'Incident Created', `${req.source} — ${service.name}: ${req.description.trim()}`)
+    return { incidentId, status: record.status }
+  },
+
+  async collectEvidence(incidentId, req) {
+    requireSession()
+    await delay(WRITE_DELAY)
+    const record = findIncident(incidentId)
+    if (req.serviceId !== record.serviceId) {
+      throw new ApiCallError('INVALID_REQUEST', 'serviceId does not match this incident.')
+    }
+    if (!record.evidence) {
+      const service = findService(record.serviceId)
+      record.evidence = synthesizeEvidence(record, service)
+      appendAudit(record, 'Evidence Collected', 'Kubernetes state, events, logs, metrics, deployment')
+    }
+    return { incidentId, evidence: record.evidence as EvidenceBundle }
+  },
+
+  async requestDiagnosis(incidentId) {
+    requireSession()
+    await delay(DIAGNOSIS_DELAY)
+    const record = findIncident(incidentId)
+    if (!record.evidence) {
+      throw new ApiCallError('INVALID_REQUEST', 'Evidence must be collected before diagnosis (evidence-grounded reasoning).')
+    }
+    const failedTerminal = record.status === 'FAILED' || record.status === 'INCONCLUSIVE'
+    if (record.diagnosis && !failedTerminal) {
+      throw new ApiCallError('INVALID_REQUEST', `Diagnosis already exists for incident ${record.id}.`)
+    }
+    if (record.diagnosis) {
+      record.action = null
+      record.approval = null
+      record.verification = null
+    }
+    const diagnosis = makeDiagnosis(record)
+    if (failedTerminal) {
+      appendAudit(record, 'Re-diagnosis Completed', `${diagnosis.diagnosis.category} — confidence ${Math.round(diagnosis.diagnosis.confidence * 100)}% (previous action cleared)`)
+    } else {
+      appendAudit(record, 'Diagnosis Created', `${diagnosis.diagnosis.category} — confidence ${Math.round(diagnosis.diagnosis.confidence * 100)}%`)
+    }
+    return diagnosis
+  },
+
+  async generateRecommendation(incidentId) {
+    requireSession()
+    await delay(WRITE_DELAY)
+    const record = findIncident(incidentId)
+    if (!record.diagnosis) {
+      throw new ApiCallError('INVALID_REQUEST', 'A diagnosis is required before a recommendation can be generated.')
+    }
+    if (record.action) {
+      throw new ApiCallError('INVALID_REQUEST', 'This incident already has an action; re-diagnose to clear the failed workflow first.')
+    }
+    const template = buildRecommendation(record.diagnosis.diagnosis.category)
+    const timestamp = nowIso()
+    const action: Action = {
+      id: `action-${pad(store.counters.action++)}`,
+      incidentId: record.id,
+      type: template.type,
+      targetServiceId: record.serviceId,
+      riskLevel: template.riskLevel,
+      approvalRequired: true,
+      reason: template.reason,
+      state: 'PENDING_APPROVAL',
+      policy: buildPolicy(template.riskLevel, template.policyReason),
+      expectedVerification: template.expectedVerification,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    }
+    record.action = action
+    record.approval = {
+      id: `approval-${pad(store.counters.approval++)}`,
+      actionId: action.id,
+      incidentId: record.id,
+      status: 'PENDING',
+      requestedAt: timestamp,
+    }
+    record.status = 'PENDING_APPROVAL'
+    record.outcome = undefined
+    appendAudit(record, 'Recommendation Created', `${action.type} target ${action.targetServiceId} — risk ${action.riskLevel}`)
+    appendAudit(record, 'Policy Evaluated', `PASSED — ${action.policy.reason}`)
+    appendAudit(record, 'Approval Requested', 'Waiting for human approval')
+    return toRecommendationResponse(action)
+  },
+
+  async getAction(actionId) {
+    requireSession()
+    await delay(READ_DELAY)
+    const { action } = findAction(actionId)
+    return { ...action }
+  },
+
+  async executeAction(actionId) {
+    const actor = requireSession()
+    const { record, action } = findAction(actionId)
+    if (!ALLOWED_ACTIONS.includes(action.type)) {
+      throw new ApiCallError('ACTION_NOT_ALLOWED', `${action.type} is not on the Phase 1 allow-list.`)
+    }
+    if (action.policy.result === 'BLOCKED') {
+      throw new ApiCallError('ACTION_NOT_ALLOWED', 'Policy blocked this action.')
+    }
+    if (action.approvalRequired && record.approval?.status !== 'APPROVED') {
+      throw new ApiCallError('APPROVAL_REQUIRED', 'Human approval is required before execution.')
+    }
+    if (action.state !== 'APPROVED' || record.status !== 'APPROVED') {
+      throw new ApiCallError('INVALID_REQUEST', `Action cannot be executed from state ${action.state}.`)
+    }
+    action.state = 'EXECUTING'
+    action.updatedAt = nowIso()
+    record.status = 'EXECUTING'
+    appendAudit(record, 'Action Started', `${action.type} ${action.targetServiceId} — requested by ${actor.username}`)
+    await delay(EXECUTE_DELAY)
+    action.state = 'EXECUTED'
+    action.updatedAt = nowIso()
+    record.status = 'EXECUTED'
+    appendAudit(record, 'Action Executed', `Execution SUCCESS — ${action.type} ${action.targetServiceId} (recovery pending verification)`)
+    return { ...action }
+  },
+
+  async getPendingApprovals() {
+    requireSession()
+    await delay(READ_DELAY)
+    const approvals = store.incidents
+      .filter((incident) => incident.approval?.status === 'PENDING')
+      .map((incident) => ({ ...incident.approval as Approval }))
+      .sort((a, b) => (a.requestedAt > b.requestedAt ? 1 : -1))
+    return { approvals }
+  },
+
+  async approve(approvalId, req) {
+    const actor = requireSession()
+    await delay(WRITE_DELAY)
+    const { record, approval } = findApproval(approvalId)
+    if (approval.status !== 'PENDING') {
+      throw new ApiCallError('INVALID_REQUEST', `Approval is already ${approval.status}.`)
+    }
+    const comment = req.comment?.trim()
+    approval.status = 'APPROVED'
+    approval.decidedBy = actor.username
+    approval.decidedAt = nowIso()
+    approval.comment = comment || undefined
+    if (record.action) {
+      record.action.state = 'APPROVED'
+      record.action.updatedAt = approval.decidedAt
+    }
+    record.status = 'APPROVED'
+    appendAudit(record, 'Approval Granted', comment ? `Approved by ${actor.username}: ${comment}` : `Approved by ${actor.username}`)
+    return { ...approval }
+  },
+
+  async reject(approvalId, req) {
+    const actor = requireSession()
+    await delay(WRITE_DELAY)
+    const { record, approval } = findApproval(approvalId)
+    if (approval.status !== 'PENDING') {
+      throw new ApiCallError('INVALID_REQUEST', `Approval is already ${approval.status}.`)
+    }
+    const comment = req.comment?.trim()
+    approval.status = 'REJECTED'
+    approval.decidedBy = actor.username
+    approval.decidedAt = nowIso()
+    approval.comment = comment || undefined
+    if (record.action) {
+      record.action.state = 'REJECTED'
+      record.action.updatedAt = approval.decidedAt
+    }
+    record.status = 'REJECTED'
+    record.outcome = 'Action rejected by the operator — workflow stopped before execution.'
+    appendAudit(record, 'Approval Rejected', comment ? `Rejected by ${actor.username}: ${comment}` : `Rejected by ${actor.username}`)
+    return { ...approval }
+  },
+
+  async verifyAction(actionId) {
+    requireSession()
+    const { record, action } = findAction(actionId)
+    if (action.state !== 'EXECUTED' || record.status !== 'EXECUTED') {
+      throw new ApiCallError('INVALID_REQUEST', 'Verification requires an executed action.')
+    }
+    const startedAt = nowIso()
+    record.status = 'VERIFYING'
+    appendAudit(record, 'Verification Started', 'Collecting fresh post-action evidence')
+    await delay(VERIFY_DELAY)
+
+    const outcome = record.expectedVerificationOutcome
+    const checks = CHECKS_BY_OUTCOME[outcome]
+    record.verification = {
+      verificationId: `verify-${pad(store.counters.verification++)}`,
+      actionId: action.id,
+      status: outcome,
+      checks,
+      startedAt,
+      completedAt: nowIso(),
+    }
+
+    if (outcome === 'SUCCESS') {
+      action.state = 'VERIFIED'
+      action.updatedAt = record.verification.completedAt
+      record.status = 'RESOLVED'
+      record.outcome = 'Recovery verified — service returned to healthy state.'
+      healService(record.serviceId, action.type)
+      appendAudit(record, 'Verification Completed', 'SUCCESS — all checks passed')
+      appendAudit(record, 'Recovery Verified', 'Closed loop: recovery confirmed with fresh evidence')
+    } else if (outcome === 'FAILED') {
+      action.state = 'EXECUTED'
+      record.status = 'FAILED'
+      record.outcome = 'Verification failed: recovery not confirmed — see verification checks.'
+      appendAudit(record, 'Verification Completed', 'FAILED — application health DEGRADED, relevant metrics CRITICAL')
+    } else {
+      action.state = 'EXECUTED'
+      record.status = 'INCONCLUSIVE'
+      record.outcome = 'Verification inconclusive: recovery could not be confirmed.'
+      appendAudit(record, 'Verification Completed', 'INCONCLUSIVE — recovery could not be confirmed')
+    }
+
+    return { verificationId: record.verification.verificationId, status: outcome, checks }
+  },
+
+  async getIncidentAudit(incidentId) {
+    requireSession()
+    await delay(READ_DELAY)
+    findIncident(incidentId)
+    const events: AuditEvent[] = (store.audit[incidentId] ?? []).map((event) => ({ ...event }))
+    return { events }
+  },
+}

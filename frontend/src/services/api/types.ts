@@ -1,0 +1,375 @@
+/**
+ * ORBIT Phase 1 API contract types.
+ *
+ * Source of truth: docs/API_AND_TOOLS.md — endpoints, HTTP methods and the
+ * error format are used exactly as documented. DTO field names follow the
+ * documented examples; fields that docs/UI_UX_REQUIREMENTS.md requires but
+ * the API examples do not spell out (e.g. expected verification, audit
+ * timestamps) are additive refinements, permitted by API_AND_TOOLS.md §29.
+ */
+
+/* ------------------------------------------------------------------ errors */
+
+/** Wire error body — API_AND_TOOLS.md §3.4. */
+export interface ApiErrorBody {
+  error: {
+    code: string
+    message: string
+    details?: Record<string, unknown>
+  }
+}
+
+/** Error thrown by every API implementation; carries the documented error code. */
+export class ApiCallError extends Error {
+  readonly code: string
+  readonly details?: Record<string, unknown>
+
+  constructor(code: string, message: string, details?: Record<string, unknown>) {
+    super(message)
+    this.name = 'ApiCallError'
+    this.code = code
+    this.details = details
+  }
+}
+
+/* ------------------------------------------------------------ authentication */
+
+/** Roles described in docs/SRS_FIXED.md §4.2; example value in API §5.1. */
+export type Role = 'OPERATOR' | 'ADMINISTRATOR'
+
+export interface User {
+  id: string
+  username: string
+  role: Role
+}
+
+export interface Session {
+  authenticated: boolean
+}
+
+/** API_AND_TOOLS.md §5.1. */
+export interface LoginRequest {
+  username: string
+  password: string
+}
+
+/** API_AND_TOOLS.md §5.1. */
+export interface LoginResponse {
+  user: User
+  session: Session
+}
+
+/* ----------------------------------------------------------------- projects */
+
+export interface Project {
+  id: string
+  name: string
+}
+
+export interface ProjectListResponse {
+  projects: Project[]
+}
+
+/* ----------------------------------------------------------------- services */
+
+export type ServiceStatus = 'HEALTHY' | 'DEGRADED' | 'UNHEALTHY'
+
+/** API_AND_TOOLS.md §7.1 example. */
+export interface ServiceSummary {
+  id: string
+  name: string
+  namespace: string
+  status: ServiceStatus
+}
+
+/** Deployment information — UI §7 "Deployment information". */
+export interface DeploymentInfo {
+  name: string
+  image: string
+  revision: number
+  previousRevision: number | null
+  replicas: number
+  availableReplicas: number
+  updatedAt: string
+}
+
+/** Health information — UI §7 "Relevant health information". */
+export interface ServiceHealth {
+  readyReplicas: number
+  restartsLastHour: number
+  lastScannedAt: string
+}
+
+/** API_AND_TOOLS.md §7.2 — service information and operational state (UI §7). */
+export interface ServiceDetails extends ServiceSummary {
+  projectId: string
+  workload: string
+  deployment: DeploymentInfo
+  health: ServiceHealth
+}
+
+export interface ServiceListResponse {
+  services: ServiceSummary[]
+}
+
+/* ---------------------------------------------------------------- incidents */
+
+export type IncidentSource = 'OPERATOR' | 'MONITORING'
+
+/**
+ * Workflow states from API_AND_TOOLS.md §12.1/§25 plus the `RESOLVED` example
+ * in UI §8 (incidents list).
+ */
+export type IncidentState =
+  | 'INVESTIGATING'
+  | 'DIAGNOSED'
+  | 'RECOMMENDED'
+  | 'PENDING_APPROVAL'
+  | 'APPROVED'
+  | 'EXECUTING'
+  | 'EXECUTED'
+  | 'VERIFYING'
+  | 'SUCCESS'
+  | 'FAILED'
+  | 'INCONCLUSIVE'
+  | 'REJECTED'
+  | 'RESOLVED'
+
+/** API_AND_TOOLS.md §8.1. */
+export interface CreateIncidentRequest {
+  projectId: string
+  serviceId: string
+  source: IncidentSource
+  description: string
+}
+
+/** API_AND_TOOLS.md §8.1 response. */
+export interface CreateIncidentResponse {
+  incidentId: string
+  status: IncidentState
+}
+
+/** List row — UI §8 required columns. */
+export interface IncidentSummary {
+  id: string
+  serviceId: string
+  serviceName: string
+  namespace: string
+  failureType: string
+  source: IncidentSource
+  status: IncidentState
+  createdAt: string
+  /** Final outcome where available — UI §8. */
+  outcome?: string
+}
+
+export interface IncidentListResponse {
+  incidents: IncidentSummary[]
+}
+
+/* ----------------------------------------------------------------- evidence */
+
+export interface EvidencePod {
+  name: string
+  phase: string
+  ready: string
+  restarts: number
+  reason?: string
+}
+
+export interface KubernetesEvent {
+  time: string
+  type: 'Warning' | 'Normal'
+  reason: string
+  message: string
+}
+
+export interface LogEntry {
+  time: string
+  level: 'INFO' | 'WARN' | 'ERROR'
+  message: string
+}
+
+export interface MetricSummary {
+  name: string
+  value: string
+  state: 'OK' | 'WARNING' | 'CRITICAL'
+}
+
+/**
+ * Evidence bundle — API_AND_TOOLS.md §9.1. The document leaves the inner
+ * schemas open ("finalized when the adapters are implemented"); these shapes
+ * cover the evidence categories required by UI §11.
+ */
+export interface EvidenceBundle {
+  kubernetes: {
+    pods: EvidencePod[]
+    notes?: string
+  }
+  events: KubernetesEvent[]
+  logs: LogEntry[]
+  metrics: {
+    summary: MetricSummary[]
+  }
+  deployment: DeploymentInfo
+}
+
+/** API_AND_TOOLS.md §9.1 request. */
+export interface EvidenceRequest {
+  serviceId: string
+}
+
+/** API_AND_TOOLS.md §9.1 response. */
+export interface EvidenceResponse {
+  incidentId: string
+  evidence: EvidenceBundle
+}
+
+/* ----------------------------------------------------------------- diagnosis */
+
+/** The diagnosis itself — API_AND_TOOLS.md §10.1 (explanation per UI §12). */
+export interface DiagnosisDetail {
+  category: string
+  summary: string
+  confidence: number
+  evidenceReferences: string[]
+  explanation: string
+}
+
+/** API_AND_TOOLS.md §10.1 response; also embedded in the incident. */
+export interface Diagnosis {
+  diagnosisId: string
+  incidentId: string
+  status: 'COMPLETED'
+  diagnosis: DiagnosisDetail
+}
+
+/* --------------------------------------------------------------- action/... */
+
+/** Phase 1 tool set — API_AND_TOOLS.md §20–22. */
+export type ActionType = 'RESTART' | 'ROLLBACK' | 'SCALE'
+
+export type RiskLevel = 'MEDIUM' | 'HIGH'
+
+/** API_AND_TOOLS.md §12.1 possible states. */
+export type ActionState =
+  | 'PROPOSED'
+  | 'PENDING_APPROVAL'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'EXECUTING'
+  | 'EXECUTED'
+  | 'FAILED'
+  | 'VERIFIED'
+
+/** Policy check result — UI §14. */
+export interface PolicyEvaluation {
+  result: 'PASSED' | 'BLOCKED' | 'PENDING'
+  approvalRequired: boolean
+  reason: string
+}
+
+/** Recommendation payload — API_AND_TOOLS.md §11.1 example. */
+export interface ActionProposal {
+  type: ActionType
+  targetServiceId: string
+  riskLevel: RiskLevel
+  approvalRequired: boolean
+  reason: string
+}
+
+/** Full action resource (GET §12.1 + UI-required display fields). */
+export interface Action extends ActionProposal {
+  id: string
+  incidentId: string
+  state: ActionState
+  policy: PolicyEvaluation
+  /** UI §13 "Expected verification". */
+  expectedVerification: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** API_AND_TOOLS.md §11.1 response. */
+export interface RecommendationResponse {
+  actionId: string
+  action: ActionProposal
+}
+
+/* ----------------------------------------------------------------- approval */
+
+export type ApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
+
+export interface Approval {
+  id: string
+  actionId: string
+  incidentId: string
+  status: ApprovalStatus
+  requestedAt: string
+  comment?: string
+  decidedBy?: string
+  decidedAt?: string
+}
+
+/** API_AND_TOOLS.md §13.2/§13.3 request. */
+export interface ApprovalDecisionRequest {
+  comment?: string
+}
+
+/** API_AND_TOOLS.md §13.1 — wrapper for the pending-approvals list. */
+export interface PendingApprovalsResponse {
+  approvals: Approval[]
+}
+
+/* -------------------------------------------------------------- verification */
+
+export type VerificationStatus = 'SUCCESS' | 'FAILED' | 'INCONCLUSIVE'
+
+/** API_AND_TOOLS.md §14.1 example checks. */
+export interface VerificationChecks {
+  kubernetesHealth: string
+  deploymentState: string
+  applicationHealth: string
+  relevantMetrics: string
+}
+
+/** API_AND_TOOLS.md §14.1 response. */
+export interface VerificationResponse {
+  verificationId: string
+  status: VerificationStatus
+  checks: VerificationChecks
+}
+
+/** Verification record embedded in the incident (timestamps per UI §17/§19). */
+export interface Verification extends VerificationResponse {
+  actionId: string
+  startedAt: string
+  completedAt: string
+}
+
+/* -------------------------------------------------------------------- audit */
+
+/** Chronological audit entry — API_AND_TOOLS.md §15.1, displayed per UI §19. */
+export interface AuditEvent {
+  id: string
+  timestamp: string
+  label: string
+  detail?: string
+}
+
+/** API_AND_TOOLS.md §15.1 — wrapper for the audit history. */
+export interface AuditResponse {
+  events: AuditEvent[]
+}
+
+/* ----------------------------------------------------------------- incident */
+
+/** The incident with all workflow artifacts embedded (UI §9 closed loop). */
+export interface Incident extends IncidentSummary {
+  description: string
+  evidence: EvidenceBundle | null
+  diagnosis: Diagnosis | null
+  action: Action | null
+  approval: Approval | null
+  verification: Verification | null
+}
