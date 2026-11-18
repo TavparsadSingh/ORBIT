@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthProvider'
 import { RequireAuth } from './auth/RequireAuth'
 import { AppShell } from './components/AppShell'
+import { ThemeProvider } from './theme/ThemeProvider'
 import DashboardPage from './pages/DashboardPage'
 import IncidentDetailsPage from './pages/IncidentDetailsPage'
 import IncidentsPage from './pages/IncidentsPage'
@@ -17,23 +18,25 @@ import ServicesPage from './pages/ServicesPage'
  */
 export default function App() {
   return (
-    <BrowserRouter>
-      <AuthProvider>
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route element={<RequireAuth />}>
-            <Route element={<AppShell />}>
-              <Route index element={<Navigate to="/dashboard" replace />} />
-              <Route path="dashboard" element={<DashboardPage />} />
-              <Route path="services" element={<ServicesPage />} />
-              <Route path="services/:serviceId" element={<ServiceDetailsPage />} />
-              <Route path="incidents" element={<IncidentsPage />} />
-              <Route path="incidents/:incidentId" element={<IncidentDetailsPage />} />
-              <Route path="*" element={<NotFoundPage />} />
+    <ThemeProvider>
+      <BrowserRouter>
+        <AuthProvider>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route element={<RequireAuth />}>
+              <Route element={<AppShell />}>
+                <Route index element={<Navigate to="/dashboard" replace />} />
+                <Route path="dashboard" element={<DashboardPage />} />
+                <Route path="services" element={<ServicesPage />} />
+                <Route path="services/:serviceId" element={<ServiceDetailsPage />} />
+                <Route path="incidents" element={<IncidentsPage />} />
+                <Route path="incidents/:incidentId" element={<IncidentDetailsPage />} />
+                <Route path="*" element={<NotFoundPage />} />
+              </Route>
             </Route>
-          </Route>
-        </Routes>
-      </AuthProvider>
-    </BrowserRouter>
+          </Routes>
+        </AuthProvider>
+      </BrowserRouter>
+    </ThemeProvider>
   )
 }

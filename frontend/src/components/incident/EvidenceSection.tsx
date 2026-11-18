@@ -13,6 +13,39 @@ interface EvidenceSectionProps {
   onCollect: () => void
 }
 
+const SEVERITY_TOKEN = /(ERROR|WARN|WARNING|OOMKilled|BackOff|CrashLoopBackOff|OutOfMemoryError|Failed|panic)/g
+const SEVERITY_TOKENS = new Set([
+  'ERROR',
+  'WARN',
+  'WARNING',
+  'OOMKilled',
+  'BackOff',
+  'CrashLoopBackOff',
+  'OutOfMemoryError',
+  'Failed',
+  'panic',
+])
+
+/** Highlights severity tokens inline so incoming telemetry is instantly scannable. */
+function highlightSeverity(text: string): ReactNode[] {
+  return text.split(SEVERITY_TOKEN).map((part, index) =>
+    SEVERITY_TOKENS.has(part) ? (
+      <mark key={`${part}-${index}`} className="log-hl">
+        {part}
+      </mark>
+    ) : (
+      <span key={`${part}-${index}`}>{part}</span>
+    ),
+  )
+}
+
+function logLineTone(level: string, message: string): string {
+  const upper = `${level} ${message}`.toUpperCase()
+  if (upper.includes('ERROR') || upper.includes('OOMKILLED') || upper.includes('PANIC')) return 'danger'
+  if (upper.includes('WARN') || upper.includes('BACKOFF')) return 'warn'
+  return 'info'
+}
+
 function EvidenceBlock({ label, children }: { label: string; children: ReactNode }) {
   return (
     <details className="ev-block" open>
@@ -98,55 +131,46 @@ export function EvidenceSection({ incident, busy, onCollect }: EvidenceSectionPr
           </EvidenceBlock>
 
           <EvidenceBlock label="Kubernetes Events">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>Type</th>
-                  <th>Reason</th>
-                  <th>Message</th>
-                </tr>
-              </thead>
-              <tbody>
-                {evidence.events.map((event, index) => (
-                  <tr key={`${event.time}-${index}`}>
-                    <td>
-                      <time title={event.time}>{formatTime(event.time)}</time>
-                    </td>
-                    <td>
-                      <Badge tone={event.type === 'Warning' ? 'warn' : 'neutral'}>{event.type}</Badge>
-                    </td>
-                    <td className="mono">{event.reason}</td>
-                    <td>{event.message}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="log-viewer" role="log" aria-label="Kubernetes events terminal">
+              <div className="log-viewer-head">
+                <span>kubectl get events -n {incident.namespace} --sort-by=.lastTimestamp</span>
+                <span className="log-count">{evidence.events.length} events</span>
+              </div>
+              {evidence.events.map((event, index) => {
+                const tone = event.type === 'Warning' ? 'warn' : 'info'
+                return (
+                  <div key={`${event.time}-${index}`} className={`log-line log-line-${tone}`}>
+                    <time className="log-time" title={event.time}>
+                      {formatTime(event.time)}
+                    </time>
+                    <span className={`log-level log-level-${tone}`}>{event.type === 'Warning' ? 'WARN' : 'INFO'}</span>
+                    <span className="log-reason">{event.reason}</span>
+                    <span className="log-msg">{highlightSeverity(event.message)}</span>
+                  </div>
+                )
+              })}
+            </div>
           </EvidenceBlock>
 
           <EvidenceBlock label="Application Logs">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>Level</th>
-                  <th>Message</th>
-                </tr>
-              </thead>
-              <tbody>
-                {evidence.logs.map((log, index) => (
-                  <tr key={`${log.time}-${index}`}>
-                    <td>
-                      <time title={log.time}>{formatTime(log.time)}</time>
-                    </td>
-                    <td>
-                      <Badge tone={statusTone(log.level)}>{log.level}</Badge>
-                    </td>
-                    <td className="mono">{log.message}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="log-viewer" role="log" aria-label="Container logs terminal">
+              <div className="log-viewer-head">
+                <span>kubectl logs {evidence.kubernetes.pods[0]?.name ?? 'pod'} --tail=15</span>
+                <span className="log-count">{evidence.logs.length} lines</span>
+              </div>
+              {evidence.logs.map((log, index) => {
+                const tone = logLineTone(log.level, log.message)
+                return (
+                  <div key={`${log.time}-${index}`} className={`log-line log-line-${tone}`}>
+                    <time className="log-time" title={log.time}>
+                      {formatTime(log.time)}
+                    </time>
+                    <span className={`log-level log-level-${tone}`}>{log.level}</span>
+                    <span className="log-msg">{highlightSeverity(log.message)}</span>
+                  </div>
+                )
+              })}
+            </div>
           </EvidenceBlock>
 
           <EvidenceBlock label="Prometheus Metrics">

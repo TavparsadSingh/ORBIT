@@ -15,6 +15,7 @@ import { RecommendationSection } from '../components/incident/RecommendationSect
 import { VerificationSection } from '../components/incident/VerificationSection'
 import { useAsyncData } from '../hooks/useAsyncData'
 import { api } from '../services/api'
+import type { VerificationMode } from '../services/api/types'
 import { formatPercent } from '../utils/format'
 
 interface Notice {
@@ -108,9 +109,9 @@ export default function IncidentDetailsPage() {
     })
   }
 
-  const verify = () => {
+  const verify = (mode: VerificationMode = 'AUTO') => {
     if (!actionId) return
-    void run('verify', () => api.verifyAction(actionId)).then((result) => {
+    void run('verify', () => api.verifyAction(actionId, { verifyMode: mode })).then((result) => {
       if (!result) return
       if (result.status === 'SUCCESS') {
         setNotice({ tone: 'success', text: 'Verification completed: recovery verified — the service is healthy again.' })

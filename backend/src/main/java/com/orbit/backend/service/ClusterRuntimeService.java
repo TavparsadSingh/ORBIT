@@ -185,6 +185,19 @@ public class ClusterRuntimeService {
             w.setStatus("DEGRADED");
             w.getK8sEvents().add(new K8sEventRecord("Warning", "HighResourceUsage", "Pod CPU throttling active; P99 latency exceeded 1200ms"));
             w.getContainerLogs().add(new LogRecord("WARN", "Incoming request queue full (size=5000); shedding load"));
+        } else if ("PERSISTENT_OOM".equalsIgnoreCase(faultType)) {
+            // Demo fault: remediation executes but the workload keeps OOM-killing, so
+            // post-action verification must be able to reach FAILED (SRS §14).
+            w.setPodPhase("OOMKilled");
+            w.setReadyReplicas(0);
+            w.setMemoryUsageMb(w.getMemoryLimitMb());
+            w.setCpuPercent(88);
+            w.setRestartCount(w.getRestartCount() + 7);
+            w.setStatus("UNHEALTHY");
+            w.getK8sEvents().add(new K8sEventRecord("Warning", "OOMKilled", "Container repeatedly killed by OOM killer after restart (limit " + w.getMemoryLimitMb() + "MB)"));
+            w.getK8sEvents().add(new K8sEventRecord("Warning", "BackOff", "Back-off restarting OOM-killed container in pod " + w.getPodName()));
+            w.getContainerLogs().add(new LogRecord("ERROR", "java.lang.OutOfMemoryError: Java heap space persists after restart"));
+            w.getContainerLogs().add(new LogRecord("ERROR", "Process terminated with exit code 137 (OOMKilled)"));
         }
         return w;
     }
@@ -194,6 +207,7 @@ public class ClusterRuntimeService {
         ClusterWorkload w = workloads.get(serviceId);
         if (w == null) return;
 
+        boolean persistentOom = "PERSISTENT_OOM".equalsIgnoreCase(w.getActiveFault());
         w.setRestartCount(0);
         w.setPodPhase("Running");
         w.setReadyReplicas(w.getDesiredReplicas());
@@ -205,6 +219,10 @@ public class ClusterRuntimeService {
         w.getK8sEvents().add(new K8sEventRecord("Normal", "Killing", "Stopping container " + w.getServiceName()));
         w.getK8sEvents().add(new K8sEventRecord("Normal", "Started", "Restarted container " + w.getServiceName() + " with clean memory state"));
         w.getContainerLogs().add(new LogRecord("INFO", "Application restarted via controlled operational restart_service tool"));
+
+        if (persistentOom) {
+            markPersistentOomAfterRemediation(w);
+        }
     }
 
     /** Controlled Tool: rollback_deployment */
@@ -212,6 +230,7 @@ public class ClusterRuntimeService {
         ClusterWorkload w = workloads.get(serviceId);
         if (w == null) return;
 
+        boolean persistentOom = "PERSISTENT_OOM".equalsIgnoreCase(w.getActiveFault());
         w.setImage(w.getPreviousImage());
         w.setDeploymentRevision(Math.max(1, targetRevision));
         w.setPodPhase("Running");
@@ -223,6 +242,10 @@ public class ClusterRuntimeService {
         w.getK8sEvents().add(new K8sEventRecord("Normal", "ScalingReplicaSet", "Scaled up replica set revision " + targetRevision + " to " + w.getDesiredReplicas()));
         w.getK8sEvents().add(new K8sEventRecord("Normal", "Started", "Successfully rolled back to image: " + w.getImage()));
         w.getContainerLogs().add(new LogRecord("INFO", "Rollback executed to revision " + targetRevision + "; stable binary active"));
+
+        if (persistentOom) {
+            markPersistentOomAfterRemediation(w);
+        }
     }
 
     /** Controlled Tool: scale_service */
@@ -230,6 +253,7 @@ public class ClusterRuntimeService {
         ClusterWorkload w = workloads.get(serviceId);
         if (w == null) return;
 
+        boolean persistentOom = "PERSISTENT_OOM".equalsIgnoreCase(w.getActiveFault());
         w.setDesiredReplicas(targetReplicas);
         w.setReadyReplicas(targetReplicas);
         w.setPodPhase("Running");
@@ -240,6 +264,23 @@ public class ClusterRuntimeService {
 
         w.getK8sEvents().add(new K8sEventRecord("Normal", "SuccessfulRescale", "New size: " + targetReplicas + " replicas"));
         w.getContainerLogs().add(new LogRecord("INFO", "Horizontal pod scaling applied; replicas set to " + targetReplicas));
+
+        if (persistentOom) {
+            markPersistentOomAfterRemediation(w);
+        }
+    }
+
+    /** Keeps a PERSISTENT_OOM fault active so verification deterministically reports FAILED. */
+    private void markPersistentOomAfterRemediation(ClusterWorkload w) {
+        w.setActiveFault("PERSISTENT_OOM");
+        w.setPodPhase("OOMKilled");
+        w.setReadyReplicas(0);
+        w.setStatus("UNHEALTHY");
+        w.setMemoryUsageMb(w.getMemoryLimitMb());
+        w.setCpuPercent(91);
+        w.setRestartCount(w.getRestartCount() + 3);
+        w.getK8sEvents().add(new K8sEventRecord("Warning", "OOMKilled", "Container OOM-killed again after remediation attempt (memory limit still saturated)"));
+        w.getContainerLogs().add(new LogRecord("ERROR", "Recovery failed: OutOfMemoryError reproduced after controlled remediation"));
     }
 
     /** Gathers fresh evidence bundle for an incident */
@@ -321,21 +362,68 @@ public class ClusterRuntimeService {
         return evidence;
     }
 
-    /** Post-action verification evaluating fresh operational evidence */
+    /** Post-action verification evaluating fresh operational evidence. */
     public Map<String, Object> verifyAction(String serviceId) {
+        return verifyAction(serviceId, "AUTO");
+    }
+
+    /**
+     * 3-valued post-action verification (SRS §14): SUCCESS, FAILED or INCONCLUSIVE.
+     * `verifyMode` lets a live demo force the FAILED / INCONCLUSIVE branches
+     * without hand-editing cluster state: AUTO | SIMULATE_FAILED | SIMULATE_INCONCLUSIVE.
+     */
+    public Map<String, Object> verifyAction(String serviceId, String verifyMode) {
         ClusterWorkload w = workloads.get(serviceId);
-        boolean healthy = (w != null && "HEALTHY".equals(w.getStatus()) && w.getReadyReplicas() > 0);
+        String mode = (verifyMode != null) ? verifyMode.trim().toUpperCase() : "AUTO";
+
+        String status;
+        Map<String, String> checks = new HashMap<>();
+
+        if ("SIMULATE_FAILED".equals(mode)) {
+            status = "FAILED";
+            checks.put("kubernetesHealth", "CRITICAL");
+            checks.put("deploymentState", "DEGRADED");
+            checks.put("applicationHealth", "FAILING");
+            checks.put("relevantMetrics", "CRITICAL");
+        } else if ("SIMULATE_INCONCLUSIVE".equals(mode)) {
+            status = "INCONCLUSIVE";
+            checks.put("kubernetesHealth", "UNKNOWN");
+            checks.put("deploymentState", "UNKNOWN");
+            checks.put("applicationHealth", "UNKNOWN");
+            checks.put("relevantMetrics", "STALE");
+        } else if (w == null) {
+            status = "INCONCLUSIVE";
+            checks.put("kubernetesHealth", "UNKNOWN");
+            checks.put("deploymentState", "UNKNOWN");
+            checks.put("applicationHealth", "UNKNOWN");
+            checks.put("relevantMetrics", "UNAVAILABLE");
+        } else {
+            boolean healthy = "HEALTHY".equals(w.getStatus()) && w.getReadyReplicas() > 0;
+            boolean observing = "DEGRADED".equals(w.getStatus()) && w.getReadyReplicas() > 0;
+            if (healthy) {
+                status = "SUCCESS";
+                checks.put("kubernetesHealth", "HEALTHY");
+                checks.put("deploymentState", "AVAILABLE");
+                checks.put("applicationHealth", "HEALTHY");
+                checks.put("relevantMetrics", "STABLE");
+            } else if (observing) {
+                status = "INCONCLUSIVE";
+                checks.put("kubernetesHealth", "DEGRADED");
+                checks.put("deploymentState", "AVAILABLE");
+                checks.put("applicationHealth", "UNKNOWN");
+                checks.put("relevantMetrics", "ELEVATED");
+            } else {
+                status = "FAILED";
+                checks.put("kubernetesHealth", "CRITICAL");
+                checks.put("deploymentState", "DEGRADED");
+                checks.put("applicationHealth", "FAILING");
+                checks.put("relevantMetrics", "ELEVATED");
+            }
+        }
 
         Map<String, Object> result = new HashMap<>();
         result.put("verificationId", "verify-" + UUID.randomUUID().toString().substring(0, 8));
-        result.put("status", healthy ? "SUCCESS" : "FAILED");
-
-        Map<String, String> checks = new HashMap<>();
-        checks.put("kubernetesHealth", healthy ? "HEALTHY" : "CRITICAL");
-        checks.put("deploymentState", healthy ? "AVAILABLE" : "DEGRADED");
-        checks.put("applicationHealth", healthy ? "HEALTHY" : "FAILING");
-        checks.put("relevantMetrics", healthy ? "STABLE" : "ELEVATED");
-
+        result.put("status", status);
         result.put("checks", checks);
         return result;
     }

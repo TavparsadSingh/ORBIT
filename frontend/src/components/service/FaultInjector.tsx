@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { env } from '../../config/env'
+import { api } from '../../services/api'
+import type { FaultType } from '../../services/api/types'
 import { Button } from '../Button'
 import { NoticeBar } from '../NoticeBar'
 
@@ -21,30 +22,14 @@ export function FaultInjector({ serviceId, serviceName, onFaultInjected }: Props
     setNotice(null)
 
     try {
-      if (!env.useMock) {
-        const res = await fetch(`${env.apiBaseUrl}/services/${serviceId}/inject-fault`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ faultType: selectedFault }),
-        })
+      const data = await api.injectFault(serviceId, { faultType: selectedFault as FaultType })
+      setNotice(`Fault injected into ${serviceName}! Incident ${data.incidentNumber} created.`)
+      if (onFaultInjected) onFaultInjected()
 
-        if (!res.ok) {
-          throw new Error('Failed to inject runtime fault.')
-        }
-
-        const data = (await res.json()) as { incidentId: string; incidentNumber: string }
-        setNotice(`Fault injected into ${serviceName}! Incident ${data.incidentNumber} created.`)
-        if (onFaultInjected) onFaultInjected()
-
-        // Give operator a button to jump directly to incident investigation
-        setTimeout(() => {
-          navigate(`/incidents/${data.incidentNumber || data.incidentId}`)
-        }, 1200)
-      } else {
-        setNotice(`Simulated ${selectedFault} on ${serviceName}.`)
-        if (onFaultInjected) onFaultInjected()
-      }
+      // Give operator a button to jump directly to incident investigation
+      setTimeout(() => {
+        navigate(`/incidents/${data.incidentNumber || data.incidentId}`)
+      }, 1200)
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Fault injection failed')
     } finally {
@@ -74,6 +59,7 @@ export function FaultInjector({ serviceId, serviceName, onFaultInjected }: Props
         >
           <option value="CRASH_LOOP_BACKOFF">CrashLoopBackOff (Fatal Panic Exit)</option>
           <option value="OOM_KILLED">OOMKilled (CGroup 512MB Exceeded)</option>
+          <option value="PERSISTENT_OOM">PersistentOOM (Recovery Cannot Hold — verify FAILED)</option>
           <option value="IMAGE_PULL_BACKOFF">ImagePullBackOff (Invalid Image Tag)</option>
           <option value="HIGH_LATENCY">HighLatency (CPU Throttling & Queue Saturation)</option>
         </select>

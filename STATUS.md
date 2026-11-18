@@ -5,7 +5,7 @@
 - **Phase**: Phase 1 — Semester MVP Full-Stack Prototype
 - **Milestone**: Full-Stack Demonstration Prototype (Class-Demo Ready)
 - **Status**: Operational across all 3 tiers (AI Service, Control Plane Backend, React Frontend)
-- **Verification**: 130/130 tests passing (8 Python pytest, 16 Java JUnit, 106 React Vitest), 0 lint errors, build clean
+- **Verification**: 145/145 tests passing (8 Python pytest, 21 Java JUnit, 116 React Vitest), 0 lint errors, build clean
 
 ## Completed Work
 
@@ -44,15 +44,22 @@
   - First-time login credential rotation gate (enforced server-side by `AuthInterceptor`)
   - Stateful `ClusterRuntimeService` simulating Kubernetes workloads, pods, events, logs, metrics, and faults. All Kubernetes/telemetry data is in-JVM; live Kind/Minikube and Prometheus integration is not built yet.
   - Deterministic `PolicyEngine` (scale bounds 1–5, allow-list enforcement)
-  - Controlled execution layer (`restart_service`, `rollback_deployment`, `scale_service`) with post-action verification
-  - 16/16 JUnit tests passing
+  - Controlled execution layer (`restart_service`, `rollback_deployment`, `scale_service`) with mandatory post-action verification
+  - 3-valued verification outcome (`SUCCESS` / `FAILED` / `INCONCLUSIVE`) with `verifyMode` override (`AUTO`, `SIMULATE_FAILED`, `SIMULATE_INCONCLUSIVE`) and a persistence-aware `PERSISTENT_OOM` fault that survives remediation
+  - Role-restricted approvals (`OPERATOR` / `ADMIN`; `VIEWER` → `403 ROLE_NOT_AUTHORIZED`), unauthenticated `401`, unapproved execution `403 APPROVAL_REQUIRED`
+  - Live service summary telemetry (`cpuPercent`, `memoryUsageMb`, `memoryLimitMb`, `restartCount`, `readyReplicas`, `desiredReplicas`) for UI polling
+  - 21/21 JUnit tests passing
 - [x] React 19 Frontend (`frontend/` on `:5173`):
   - Configured for real backend integration (`VITE_USE_MOCK=false`)
   - Non-dismissible First-Login Credential Rotation Modal (`RotateCredentialsModal.tsx`)
   - Dynamic Workload Registration Modal (`RegisterServiceModal.tsx`)
   - Real-Time Fault Injection Simulator (`FaultInjector.tsx`)
-  - Low-Level System & AI Trace Inspector (`AiWireInspector.tsx`)
-  - 106/106 Vitest tests passing, 0 oxlint warnings/errors, production build clean
+  - Low-Level System & AI Trace Inspector (`AiWireInspector.tsx`) — real LangGraph node trace, real `securityFlags`, and `INJECTION DEFUSED — Untrusted Telemetry Sandboxed` alert with the exact sanitized input paths
+  - Dark-first SRE console theme with persisted light/dark toggle (`localStorage` key `orbit-theme`, default `dark`)
+  - Live telemetry UI: `LIVE TELEMETRY • 3s` pill with pulsing dot + pause/resume polling of `GET /projects/{projectId}/services`, CPU/memory utilization bars, restart counters
+  - Terminal-style Kubernetes event and container log viewer with `ERROR` / `WARN` / `OOMKilled` / `BackOff` highlighting
+  - Single API abstraction for every call — `changeCredentials`, `createService`, `injectFault` moved off ad-hoc `fetch` into `OrbitApi` / `httpApi` / `mockApi`
+  - 116/116 Vitest tests passing (includes `httpApi` contract tests), 0 oxlint warnings/errors, production build clean
 - [x] Launcher & Demo Orchestration:
   - `start-orbit.ps1` one-command launcher with service healthcheck polling
   - `stop-orbit.ps1` clean shutdown script
@@ -120,6 +127,12 @@ All decisions are frozen in `docs/DECISION_LOG.md`. Key highlights:
 
 ## Last Updated
 
+- 2026-11-18 — Phase 1 pre-demo upgrade (`feat(phase-1)`):
+  - **Backend**: 3-valued post-action verification (`SUCCESS` / `FAILED` / `INCONCLUSIVE`) with optional `verifyMode` in `POST /actions/{id}/verify`; `PERSISTENT_OOM` fault survives restart/rollback/scale so a `FAILED` verification is deterministic; `INCONCLUSIVE` stops automation and marks the incident/service degraded instead of silently resolving; approve/reject restricted to `OPERATOR`/`ADMIN` (`403 ROLE_NOT_AUTHORIZED` otherwise); service summary DTO now carries live CPU/memory/restart/replica telemetry.
+  - **Backend tests**: added 5 JUnit tests (unauthenticated `401`, viewer `403` on approve and reject, unapproved execution `403 APPROVAL_REQUIRED`, all three verification outcomes, persistent-OOM-fails-verification) → 21/21.
+  - **Frontend**: dark-first theme with persisted toggle; `LIVE TELEMETRY • 3s` pill + pause/resume polling on Dashboard and Services; utilization bars + restart counters on Dashboard, Services, Service Details; terminal log/event viewer with severity highlighting; verification mode selector; `AiWireInspector` migrated to theme tokens with the exact injection alert wording and real sanitized paths.
+  - **Frontend API**: `OrbitApi` extended with `changeCredentials`, `createService`, `injectFault`; `verifyAction` accepts `VerifyActionRequest`; `AuthProvider`, `RegisterServiceModal`, `FaultInjector` no longer call `fetch` directly; new `httpApi.test.ts` covers paths, `credentials: 'include'`, payloads, response mapping, and documented error bodies → 116/116 Vitest.
+  - **Verified**: `mvn test` 21/21, `npm test` 116/116, `npm run lint` clean, `npm run build` clean.
 - 2026-11-18 — Demo-hardening fixes:
   - Real `agentTrace` and `securityFlags` are now persisted (`DiagnosisEntity.modelMetadata`) and returned by the diagnosis API; `AiWireInspector` renders real node names/durations/summaries, real injection status, and the captured FastAPI request/response wire payload.
   - `AuthInterceptor` now enforces `mustChangeCredentials` server-side: unrotated sessions receive `403 CREDENTIALS_ROTATION_REQUIRED` outside `/auth/me`, `/auth/change-credentials`, and `/auth/logout`.

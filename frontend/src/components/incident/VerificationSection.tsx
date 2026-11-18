@@ -1,8 +1,9 @@
+import { useState } from 'react'
 import { Badge } from '../Badge'
 import { Button } from '../Button'
 import { Card } from '../Card'
 import { EmptyState } from '../EmptyState'
-import type { Incident, VerificationChecks } from '../../services/api/types'
+import type { Incident, VerificationChecks, VerificationMode } from '../../services/api/types'
 import { formatDateTime } from '../../utils/format'
 import { statusTone } from '../../utils/status'
 import { verificationLabel } from '../../utils/workflow'
@@ -10,9 +11,15 @@ import { verificationLabel } from '../../utils/workflow'
 interface VerificationSectionProps {
   incident: Incident
   busyKey: string | null
-  onVerify: () => void
+  onVerify: (mode: VerificationMode) => void
   onRediagnose: () => void
 }
+
+const VERIFY_MODES: Array<{ value: VerificationMode; label: string }> = [
+  { value: 'AUTO', label: 'AUTO — evaluate fresh telemetry' },
+  { value: 'SIMULATE_FAILED', label: 'DEMO — force FAILED recovery' },
+  { value: 'SIMULATE_INCONCLUSIVE', label: 'DEMO — force INCONCLUSIVE recovery' },
+]
 
 const CHECK_LABELS: Array<{ key: keyof VerificationChecks; label: string; passValue: string }> = [
   { key: 'kubernetesHealth', label: 'Kubernetes health', passValue: 'HEALTHY' },
@@ -27,6 +34,7 @@ const CHECK_LABELS: Array<{ key: keyof VerificationChecks; label: string; passVa
  * no repeated uncontrolled remediation).
  */
 export function VerificationSection({ incident, busyKey, onVerify, onRediagnose }: VerificationSectionProps) {
+  const [verifyMode, setVerifyMode] = useState<VerificationMode>('AUTO')
   const action = incident.action
   const verification = incident.verification
 
@@ -44,11 +52,25 @@ export function VerificationSection({ incident, busyKey, onVerify, onRediagnose 
         <Card title="7. Verification">
           <EmptyState
             title="No verification yet"
-            message="Post-action verification is mandatory: fresh evidence must confirm the recovery."
+            message="Post-action verification is mandatory: fresh evidence must confirm the recovery (SUCCESS, FAILED or INCONCLUSIVE)."
             action={
-              <Button variant="primary" loading={busyKey === 'verify'} onClick={onVerify}>
-                Start Verification
-              </Button>
+              <div className="verify-start">
+                <select
+                  className="text-input"
+                  aria-label="Verification mode"
+                  value={verifyMode}
+                  onChange={(event) => setVerifyMode(event.target.value as VerificationMode)}
+                >
+                  {VERIFY_MODES.map((mode) => (
+                    <option key={mode.value} value={mode.value}>
+                      {mode.label}
+                    </option>
+                  ))}
+                </select>
+                <Button variant="primary" loading={busyKey === 'verify'} onClick={() => onVerify(verifyMode)}>
+                  Start Verification
+                </Button>
+              </div>
             }
           />
         </Card>

@@ -171,11 +171,17 @@ public class ActionController {
     }
 
     @PostMapping("/{actionId}/verify")
-    public ResponseEntity<Map<String, Object>> verifyAction(@PathVariable String actionId) {
+    public ResponseEntity<Map<String, Object>> verifyAction(
+            @PathVariable String actionId,
+            @RequestBody(required = false) Map<String, Object> body) {
         ActionEntity a = findAction(actionId);
         IncidentEntity inc = incidentRepository.findById(a.getIncidentId()).orElse(null);
 
-        Map<String, Object> verResult = clusterRuntimeService.verifyAction(a.getTargetServiceId().toString());
+        String verifyMode = (body != null && body.get("verifyMode") != null)
+                ? body.get("verifyMode").toString()
+                : "AUTO";
+
+        Map<String, Object> verResult = clusterRuntimeService.verifyAction(a.getTargetServiceId().toString(), verifyMode);
         String status = (String) verResult.get("status");
 
         if ("SUCCESS".equalsIgnoreCase(status)) {
@@ -196,6 +202,24 @@ public class ActionController {
                 s.setUpdatedAt(LocalDateTime.now());
                 serviceRepository.save(s);
             });
+        } else if ("INCONCLUSIVE".equalsIgnoreCase(status)) {
+            // Recovery could not be confirmed: halt automation, keep executed action,
+            // let the operator re-diagnose with fresh evidence (SRS §14).
+            a.setStatus("INCONCLUSIVE");
+            actionRepository.save(a);
+
+            if (inc != null) {
+                inc.setStatus("INCONCLUSIVE");
+                inc.setOutcome("INCONCLUSIVE");
+                inc.setUpdatedAt(LocalDateTime.now());
+                incidentRepository.save(inc);
+            }
+
+            serviceRepository.findById(a.getTargetServiceId()).ifPresent(s -> {
+                s.setStatus("DEGRADED");
+                s.setUpdatedAt(LocalDateTime.now());
+                serviceRepository.save(s);
+            });
         } else {
             a.setStatus("FAILED");
             actionRepository.save(a);
@@ -206,6 +230,12 @@ public class ActionController {
                 inc.setUpdatedAt(LocalDateTime.now());
                 incidentRepository.save(inc);
             }
+
+            serviceRepository.findById(a.getTargetServiceId()).ifPresent(s -> {
+                s.setStatus("UNHEALTHY");
+                s.setUpdatedAt(LocalDateTime.now());
+                serviceRepository.save(s);
+            });
         }
 
         AuditLogEntity audit = new AuditLogEntity(

@@ -6,9 +6,11 @@ import { Button } from './Button'
 import { NoticeBar } from './NoticeBar'
 import { resetDemoState } from '../services/mock/mockApi'
 import { RotateCredentialsModal } from './auth/RotateCredentialsModal'
+import { useTheme } from '../theme/useTheme'
 
 export function AppShell() {
   const { user, logout } = useAuth()
+  const { theme, toggleTheme } = useTheme()
   const navigate = useNavigate()
   const [resetNotice, setResetNotice] = useState<string | null>(null)
 
@@ -45,6 +47,16 @@ export function AppShell() {
           </NavLink>
         </nav>
         <div className="topbar-right">
+          <button
+            type="button"
+            className="theme-toggle"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          >
+            <span aria-hidden="true">{theme === 'dark' ? '☀' : '☾'}</span>
+            <span className="theme-toggle-label">{theme === 'dark' ? 'Light' : 'Dark'}</span>
+          </button>
           {!env.useMock && (
             <span
               className="pill"

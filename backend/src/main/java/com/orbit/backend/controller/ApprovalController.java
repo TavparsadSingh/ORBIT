@@ -73,6 +73,7 @@ public class ApprovalController {
         }
 
         UserEntity user = (UserEntity) request.getAttribute(AuthInterceptor.CURRENT_USER_ATTR);
+        requireDecisionRole(user);
         String comment = (body != null && body.containsKey("comment")) ? body.get("comment") : "Approved by operator.";
 
         app.setDecision("APPROVED");
@@ -126,6 +127,7 @@ public class ApprovalController {
                 .orElseThrow(() -> new ApiException("NOT_FOUND", "Action not found.", HttpStatus.NOT_FOUND));
 
         UserEntity user = (UserEntity) request.getAttribute(AuthInterceptor.CURRENT_USER_ATTR);
+        requireDecisionRole(user);
         String comment = (body != null && body.containsKey("comment")) ? body.get("comment") : "Rejected by operator.";
 
         app.setDecision("REJECTED");
@@ -168,6 +170,24 @@ public class ApprovalController {
                 user != null ? user.getUsername() : "operator",
                 DateTimeFormatter.ISO_INSTANT.format(app.getDecidedAt().atZone(java.time.ZoneId.systemDefault()).toInstant())
         ));
+    }
+
+    /**
+     * SEC-01/SEC-02: approval decisions require an authorised human role.
+     * VIEWER (or a missing role) must never be able to authorise a mutation.
+     */
+    private void requireDecisionRole(UserEntity user) {
+        if (user == null) {
+            throw new ApiException("UNAUTHORIZED", "Authentication required to decide an approval.", HttpStatus.UNAUTHORIZED);
+        }
+        String role = user.getRole() != null ? user.getRole().trim().toUpperCase() : "";
+        if (!role.equals("OPERATOR") && !role.equals("ADMIN") && !role.equals("ADMINISTRATOR")) {
+            throw new ApiException(
+                    "ROLE_NOT_AUTHORIZED",
+                    "Only OPERATOR or ADMIN roles may approve or reject actions.",
+                    HttpStatus.FORBIDDEN
+            );
+        }
     }
 
     private ApprovalEntity findApproval(String identifier) {

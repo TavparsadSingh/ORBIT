@@ -7,6 +7,7 @@ import { EmptyState } from '../components/EmptyState'
 import { ErrorState } from '../components/ErrorState'
 import { LoadingState } from '../components/LoadingState'
 import { NoticeBar } from '../components/NoticeBar'
+import { UtilizationBar } from '../components/UtilizationBar'
 import { FaultInjector } from '../components/service/FaultInjector'
 import { useAsyncData } from '../hooks/useAsyncData'
 import { api } from '../services/api'
@@ -137,6 +138,27 @@ export default function ServiceDetailsPage() {
             <dt>Deployment updated</dt>
             <dd>{formatDateTime(service.deployment.updatedAt)}</dd>
           </dl>
+        </div>
+
+        <div className="util-row">
+          <UtilizationBar
+            label="CPU utilization"
+            value={service.cpuPercent ?? 0}
+            max={100}
+            text={`${service.cpuPercent ?? 0}%`}
+          />
+          <UtilizationBar
+            label="Memory utilization"
+            value={service.memoryUsageMb ?? 0}
+            max={service.memoryLimitMb ?? 512}
+            text={`${service.memoryUsageMb ?? 0} / ${service.memoryLimitMb ?? 512} MB`}
+          />
+          <div className="util-restarts">
+            <span className="util-label">Pod restarts</span>
+            <span className={`restart-count ${(service.restartCount ?? 0) > 0 ? 'restart-count-warn' : ''}`}>
+              {service.restartCount ?? service.health.restartsLastHour}
+            </span>
+          </div>
         </div>
       </Card>
 

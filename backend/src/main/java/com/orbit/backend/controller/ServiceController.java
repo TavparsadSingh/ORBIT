@@ -49,7 +49,21 @@ public class ServiceController {
         List<ProjectServiceDto.ServiceSummaryDto> dtos = services.stream().map(s -> {
             ClusterRuntimeService.ClusterWorkload w = clusterRuntimeService.getWorkload(s.getId().toString());
             String status = (w != null) ? w.getStatus() : s.getStatus();
-            return new ProjectServiceDto.ServiceSummaryDto(s.getId().toString(), s.getName(), s.getNamespace(), status);
+            if (w == null) {
+                return new ProjectServiceDto.ServiceSummaryDto(s.getId().toString(), s.getName(), s.getNamespace(), status);
+            }
+            return new ProjectServiceDto.ServiceSummaryDto(
+                    s.getId().toString(),
+                    s.getName(),
+                    s.getNamespace(),
+                    status,
+                    w.getCpuPercent(),
+                    w.getMemoryUsageMb(),
+                    w.getMemoryLimitMb(),
+                    w.getRestartCount(),
+                    w.getReadyReplicas(),
+                    w.getDesiredReplicas()
+            );
         }).collect(Collectors.toList());
 
         return ResponseEntity.ok(new ProjectServiceDto.ServiceListResponse(dtos));
@@ -95,6 +109,14 @@ public class ServiceController {
                 deploymentDto,
                 healthDto
         );
+        if (w != null) {
+            dto.setCpuPercent(w.getCpuPercent());
+            dto.setMemoryUsageMb(w.getMemoryUsageMb());
+            dto.setMemoryLimitMb(w.getMemoryLimitMb());
+            dto.setRestartCount(w.getRestartCount());
+            dto.setReadyReplicas(w.getReadyReplicas());
+            dto.setDesiredReplicas(w.getDesiredReplicas());
+        }
 
         return ResponseEntity.ok(dto);
     }

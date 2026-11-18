@@ -36,26 +36,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const changeCredentials: AuthValue['changeCredentials'] = async (newUsername, newPassword) => {
-    if (env.useMock) {
-      if (user) setUser({ ...user, username: newUsername })
-      setMustChangeCredentials(false)
-      return
-    }
-
-    const res = await fetch(`${env.apiBaseUrl}/auth/change-credentials`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ currentPassword: lastPassword, newUsername, newPassword }),
+    const response = await api.changeCredentials({
+      currentPassword: lastPassword,
+      newUsername,
+      newPassword,
     })
-
-    if (!res.ok) {
-      const parsed = (await res.json().catch(() => ({}))) as { error?: { code?: string; message?: string } }
-      throw new ApiCallError(parsed.error?.code || 'ERROR', parsed.error?.message || 'Failed to update credentials')
-    }
-
-    const data = (await res.json()) as { user: User }
-    setUser(data.user)
+    setUser(response.user)
     setMustChangeCredentials(false)
   }
 

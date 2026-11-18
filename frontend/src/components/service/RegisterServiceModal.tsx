@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { env } from '../../config/env'
+import { api } from '../../services/api'
 import { Button } from '../Button'
 import { NoticeBar } from '../NoticeBar'
 
@@ -31,24 +31,16 @@ export function RegisterServiceModal({ isOpen, onClose, onServiceCreated }: Prop
     setError(null)
 
     try {
-      if (!env.useMock) {
-        const res = await fetch(`${env.apiBaseUrl}/projects/00000000-0000-0000-0000-000000000001/services`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({
-            name: name.trim().toLowerCase(),
-            namespace: namespace.trim(),
-            image: image.trim() || `registry.orbit.internal/${name.trim().toLowerCase()}:v1.0`,
-            replicas,
-          }),
-        })
+      const projects = await api.getProjects()
+      const projectId = projects.projects[0]?.id
+      if (!projectId) throw new Error('No project is available to receive the service.')
 
-        if (!res.ok) {
-          const parsed = await res.json().catch(() => ({}))
-          throw new Error(parsed.error?.message || 'Failed to register service in cluster runtime')
-        }
-      }
+      await api.createService(projectId, {
+        name: name.trim().toLowerCase(),
+        namespace: namespace.trim(),
+        image: image.trim() || `registry.orbit.internal/${name.trim().toLowerCase()}:v1.0`,
+        replicas,
+      })
 
       onServiceCreated()
       onClose()

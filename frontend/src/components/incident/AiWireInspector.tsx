@@ -39,7 +39,7 @@ export function AiWireInspector({ incident }: Props) {
   ]
 
   return (
-    <div className="card" style={{ marginTop: '1.5rem', border: '1px solid #3f3f46', background: '#18181b' }}>
+    <div className="card" style={{ marginTop: '1.5rem', border: '1px solid var(--border-strong)', background: 'var(--surface)' }}>
       <div
         style={{
           display: 'flex',
@@ -52,23 +52,23 @@ export function AiWireInspector({ incident }: Props) {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
           <span style={{ fontSize: '1.1rem' }}>🔬</span>
-          <h3 style={{ margin: 0, fontSize: '1rem', color: '#f4f4f5' }}>
+          <h3 style={{ margin: 0, fontSize: '1rem', color: 'var(--text)' }}>
             Low-Level System & AI Wire Inspector
           </h3>
-          <span className="pill" style={{ background: '#27272a', color: '#a1a1aa', fontSize: '0.75rem' }}>
+          <span className="pill" style={{ background: 'var(--neutral-bg)', color: 'var(--text-muted)', fontSize: '0.75rem' }}>
             {isOpen ? 'Collapse ▲' : 'Expand Inspector ▼'}
           </span>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <span className="pill" style={{ fontSize: '0.7rem', background: '#27272a', color: '#a1a1aa' }}>
+          <span className="pill" style={{ fontSize: '0.7rem', background: 'var(--neutral-bg)', color: 'var(--text-muted)' }}>
             {modelLabel}
           </span>
           <span
             className="pill"
             style={{
               fontSize: '0.7rem',
-              background: hasTrace ? '#052e16' : '#27272a',
-              color: hasTrace ? '#4ade80' : '#a1a1aa',
+              background: hasTrace ? 'var(--ok-bg)' : 'var(--neutral-bg)',
+              color: hasTrace ? 'var(--ok)' : 'var(--text-muted)',
             }}
           >
             {hasTrace ? `LangGraph ${agentTrace.length}-Node Trace` : 'Trace Unavailable'}
@@ -77,22 +77,26 @@ export function AiWireInspector({ incident }: Props) {
             className="pill"
             style={{
               fontSize: '0.7rem',
-              background: injectionDetected ? '#450a0a' : securityFlags ? '#052e16' : '#27272a',
-              color: injectionDetected ? '#fca5a5' : securityFlags ? '#4ade80' : '#a1a1aa',
+              background: injectionDetected ? 'var(--danger-bg)' : securityFlags ? 'var(--ok-bg)' : 'var(--neutral-bg)',
+              color: injectionDetected ? 'var(--danger)' : securityFlags ? 'var(--ok)' : 'var(--text-muted)',
             }}
           >
-            {injectionDetected ? 'Injection Defused' : securityFlags ? 'Injection Shield Clear' : 'Injection Status Unknown'}
+            {injectionDetected
+              ? 'Injection Defused'
+              : securityFlags
+                ? 'Sanitizer Active — No Injection'
+                : 'Injection Status Unknown'}
           </span>
         </div>
       </div>
 
       {isOpen && (
-        <div style={{ marginTop: '1.25rem', borderTop: '1px solid #27272a', paddingTop: '1rem' }}>
+        <div style={{ marginTop: '1.25rem', borderTop: '1px solid var(--border)', paddingTop: '1rem' }}>
           <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
             <button
               type="button"
               className={`pill ${activeTab === 'pipeline' ? 'pill-mock' : ''}`}
-              style={{ cursor: 'pointer', background: activeTab === 'pipeline' ? '#2563eb' : '#27272a', color: '#fff' }}
+              style={{ cursor: 'pointer', background: activeTab === 'pipeline' ? 'var(--brand)' : 'var(--neutral-bg)', color: activeTab === 'pipeline' ? '#fff' : 'var(--text-muted)' }}
               onClick={() => setActiveTab('pipeline')}
             >
               Pipeline State Machine
@@ -100,7 +104,7 @@ export function AiWireInspector({ incident }: Props) {
             <button
               type="button"
               className={`pill ${activeTab === 'langgraph' ? 'pill-mock' : ''}`}
-              style={{ cursor: 'pointer', background: activeTab === 'langgraph' ? '#2563eb' : '#27272a', color: '#fff' }}
+              style={{ cursor: 'pointer', background: activeTab === 'langgraph' ? 'var(--brand)' : 'var(--neutral-bg)', color: activeTab === 'langgraph' ? '#fff' : 'var(--text-muted)' }}
               onClick={() => setActiveTab('langgraph')}
             >
               LangGraph Agent Trace
@@ -108,7 +112,7 @@ export function AiWireInspector({ incident }: Props) {
             <button
               type="button"
               className={`pill ${activeTab === 'wire' ? 'pill-mock' : ''}`}
-              style={{ cursor: 'pointer', background: activeTab === 'wire' ? '#2563eb' : '#27272a', color: '#fff' }}
+              style={{ cursor: 'pointer', background: activeTab === 'wire' ? 'var(--brand)' : 'var(--neutral-bg)', color: activeTab === 'wire' ? '#fff' : 'var(--text-muted)' }}
               onClick={() => setActiveTab('wire')}
             >
               Wire JSON Payload
@@ -124,15 +128,15 @@ export function AiWireInspector({ incident }: Props) {
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
-                    background: '#09090b',
+                    background: 'var(--surface-alt)',
                     padding: '0.6rem 0.85rem',
                     borderRadius: 6,
-                    border: '1px solid #27272a',
+                    border: '1px solid var(--border)',
                   }}
                 >
                   <div>
-                    <span style={{ fontWeight: 600, color: '#e4e4e7', fontSize: '0.85rem' }}>{stage.name}</span>
-                    <p style={{ margin: '0.15rem 0 0', fontSize: '0.75rem', color: '#71717a' }}>{stage.detail}</p>
+                    <span style={{ fontWeight: 600, color: 'var(--text)', fontSize: '0.85rem' }}>{stage.name}</span>
+                    <p style={{ margin: '0.15rem 0 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>{stage.detail}</p>
                   </div>
                   <span
                     className={`badge badge-${stage.status === 'OK' || stage.status === 'PASSED' || stage.status === 'APPROVED' || stage.status === 'EXECUTED' || stage.status === 'VERIFIED' ? 'ok' : stage.status === 'BLOCKED' ? 'danger' : 'neutral'}`}
@@ -145,22 +149,22 @@ export function AiWireInspector({ incident }: Props) {
           )}
 
           {activeTab === 'langgraph' && (
-            <div style={{ background: '#09090b', padding: '1rem', borderRadius: 6, border: '1px solid #27272a' }}>
+            <div style={{ background: 'var(--surface-alt)', padding: '1rem', borderRadius: 6, border: '1px solid var(--border)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                <span style={{ fontSize: '0.8rem', color: '#a1a1aa' }}>Inference Model:</span>
-                <span className="badge badge-ok" style={{ fontSize: '0.75rem', background: '#0284c7', color: '#fff' }}>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Inference Model:</span>
+                <span className="badge badge-ok" style={{ fontSize: '0.75rem' }}>
                   {modelLabel}
                 </span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                <span style={{ fontSize: '0.8rem', color: '#a1a1aa' }}>Prompt Injection Defense:</span>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Prompt Injection Defense:</span>
                 {injectionDetected ? (
-                  <span className="badge badge-danger" style={{ fontSize: '0.75rem' }}>
-                    INJECTION DEFUSED
+                  <span className="badge badge-warn" style={{ fontSize: '0.75rem' }}>
+                    INJECTION DEFUSED — SANITIZED
                   </span>
                 ) : securityFlags ? (
                   <span className="badge badge-ok" style={{ fontSize: '0.75rem' }}>
-                    CLEAR — No injection patterns detected
+                    LIVE SANITIZER — NO INJECTION PATTERN DETECTED
                   </span>
                 ) : (
                   <span className="badge badge-neutral" style={{ fontSize: '0.75rem' }}>
@@ -171,27 +175,34 @@ export function AiWireInspector({ incident }: Props) {
 
               {injectionDetected && (
                 <div
+                  className="injection-alert"
+                  role="alert"
                   style={{
                     marginBottom: '0.9rem',
-                    background: '#450a0a',
-                    border: '1px solid #dc2626',
+                    background: 'var(--warn-bg)',
+                    border: '1px solid var(--danger)',
                     borderRadius: 6,
                     padding: '0.65rem 0.8rem',
                   }}
                 >
                   <span className="badge badge-danger" style={{ fontSize: '0.75rem' }}>
-                    INJECTION DEFUSED — Untrusted Telemetry Sanitized
+                    INJECTION DEFUSED — Untrusted Telemetry Sandboxed
                   </span>
                   {sanitizedInputs.length > 0 ? (
-                    <ul style={{ margin: '0.55rem 0 0', paddingLeft: '1.1rem', fontSize: '0.75rem', color: '#fca5a5' }}>
-                      {sanitizedInputs.map((input) => (
-                        <li key={input}>
-                          <code>{input}</code>
-                        </li>
-                      ))}
-                    </ul>
+                    <>
+                      <p style={{ margin: '0.55rem 0 0', fontSize: '0.75rem', color: 'var(--text)' }}>
+                        Sanitized input paths:
+                      </p>
+                      <ul style={{ margin: '0.35rem 0 0', paddingLeft: '1.1rem', fontSize: '0.75rem', color: 'var(--danger)' }}>
+                        {sanitizedInputs.map((input) => (
+                          <li key={input}>
+                            <code>{input}</code>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
                   ) : (
-                    <p style={{ margin: '0.55rem 0 0', fontSize: '0.75rem', color: '#fca5a5' }}>
+                    <p style={{ margin: '0.55rem 0 0', fontSize: '0.75rem', color: 'var(--danger)' }}>
                       An injection pattern was detected and neutralized; no sanitized path list was returned.
                     </p>
                   )}
@@ -199,19 +210,19 @@ export function AiWireInspector({ incident }: Props) {
               )}
 
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                <span style={{ fontSize: '0.8rem', color: '#a1a1aa' }}>Confidence Calibration:</span>
-                <span style={{ fontSize: '0.8rem', color: '#38bdf8', fontWeight: 600 }}>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Confidence Calibration:</span>
+                <span style={{ fontSize: '0.8rem', color: 'var(--info)', fontWeight: 600 }}>
                   {incident.diagnosis ? `${Math.round(incident.diagnosis.diagnosis.confidence * 100)}% Evidence Attribution` : 'Pending'}
                 </span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                <span style={{ fontSize: '0.8rem', color: '#a1a1aa' }}>Attributed Evidence Pointers:</span>
-                <span style={{ fontSize: '0.8rem', color: '#e4e4e7' }}>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Attributed Evidence Pointers:</span>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text)' }}>
                   {incident.diagnosis ? incident.diagnosis.diagnosis.evidenceReferences.join(', ') : 'None'}
                 </span>
               </div>
 
-              <h4 style={{ margin: '1rem 0 0.5rem', fontSize: '0.8rem', color: '#71717a', textTransform: 'uppercase' }}>
+              <h4 style={{ margin: '1rem 0 0.5rem', fontSize: '0.8rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                 LangGraph Node Execution
               </h4>
               {hasTrace ? (
@@ -219,52 +230,76 @@ export function AiWireInspector({ incident }: Props) {
                   {agentTrace.map((step, idx) => (
                     <div
                       key={`${idx}-${step.node}`}
-                      style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: 6, padding: '0.5rem 0.65rem' }}
+                      style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 6, padding: '0.5rem 0.65rem' }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
-                        <span style={{ color: '#22c55e', fontWeight: 600 }}>
-                          ✔ Node {idx + 1}: {step.node}
+                        <span style={{ color: 'var(--ok)', fontWeight: 600 }}>
+                          ▸ Step {idx + 1}/{agentTrace.length}: {step.node}
                         </span>
-                        <span style={{ color: '#38bdf8', fontFamily: 'monospace' }}>{step.durationMs} ms</span>
+                        <span style={{ color: 'var(--info)', fontFamily: 'monospace' }}>{step.durationMs} ms</span>
                       </div>
-                      <p style={{ margin: '0.25rem 0 0', color: '#a1a1aa' }}>{step.summary}</p>
+                      <p style={{ margin: '0.25rem 0 0', color: 'var(--text-muted)' }}>{step.summary}</p>
                     </div>
                   ))}
                 </div>
               ) : (
-                <p style={{ margin: 0, color: '#71717a', fontSize: '0.8rem' }}>
+                <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.8rem' }}>
                   No per-node trace was returned for this diagnosis. Request a new diagnosis while the AI service is reachable.
                 </p>
               )}
+
+              <h4 style={{ margin: '1rem 0 0.35rem', fontSize: '0.8rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Structured Diagnosis · Security Flags · Evidence References
+              </h4>
+              <pre className="json-view" style={{ margin: 0, fontSize: '0.72rem', color: 'var(--text-muted)', fontFamily: 'monospace', overflowX: 'auto' }}>
+                {JSON.stringify(
+                  {
+                    diagnosis: diagnosisDetail
+                      ? {
+                          category: diagnosisDetail.category,
+                          summary: diagnosisDetail.summary,
+                          confidence: diagnosisDetail.confidence,
+                          explanation: diagnosisDetail.explanation,
+                          modelUsed: diagnosisDetail.modelUsed,
+                          evidenceReferences: diagnosisDetail.evidenceReferences,
+                        }
+                      : null,
+                    securityFlags: securityFlags ?? null,
+                    agentTrace: agentTrace,
+                  },
+                  null,
+                  2,
+                )}
+              </pre>
             </div>
           )}
 
           {activeTab === 'wire' && (
-            <div style={{ background: '#09090b', padding: '0.75rem', borderRadius: 6, maxHeight: 420, overflowY: 'auto' }}>
+            <div className="json-view" style={{ padding: '0.75rem', borderRadius: 6, maxHeight: 420, overflowY: 'auto' }}>
               {aiRequest || aiResponse ? (
                 <>
-                  <h4 style={{ margin: '0 0 0.35rem', fontSize: '0.75rem', color: '#71717a', textTransform: 'uppercase' }}>
+                  <h4 style={{ margin: '0 0 0.35rem', fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                     AI Request · Spring Boot → FastAPI POST /ai/v1/diagnose
                   </h4>
-                  <pre style={{ margin: '0 0 0.9rem', fontSize: '0.75rem', color: '#a1a1aa', fontFamily: 'monospace' }}>
+                  <pre style={{ margin: '0 0 0.9rem', fontSize: '0.75rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
                     {JSON.stringify(aiRequest ?? {}, null, 2)}
                   </pre>
-                  <h4 style={{ margin: '0 0 0.35rem', fontSize: '0.75rem', color: '#71717a', textTransform: 'uppercase' }}>
+                  <h4 style={{ margin: '0 0 0.35rem', fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                     AI Response · FastAPI → Spring Boot
                   </h4>
-                  <pre style={{ margin: '0 0 0.9rem', fontSize: '0.75rem', color: '#a1a1aa', fontFamily: 'monospace' }}>
+                  <pre style={{ margin: '0 0 0.9rem', fontSize: '0.75rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
                     {JSON.stringify(aiResponse ?? {}, null, 2)}
                   </pre>
                 </>
               ) : (
-                <p style={{ margin: '0 0 0.9rem', fontSize: '0.78rem', color: '#71717a' }}>
+                <p style={{ margin: '0 0 0.9rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                   No AI wire payload was recorded for this diagnosis. Request a new diagnosis while the AI service is reachable.
                 </p>
               )}
-              <h4 style={{ margin: '0 0 0.35rem', fontSize: '0.75rem', color: '#71717a', textTransform: 'uppercase' }}>
+              <h4 style={{ margin: '0 0 0.35rem', fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                 Incident State (React view)
               </h4>
-              <pre style={{ margin: 0, fontSize: '0.75rem', color: '#a1a1aa', fontFamily: 'monospace' }}>
+              <pre style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
                 {JSON.stringify(incident, null, 2)}
               </pre>
             </div>

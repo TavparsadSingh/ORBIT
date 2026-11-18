@@ -3,13 +3,17 @@ import type {
   Approval,
   ApprovalDecisionRequest,
   AuditResponse,
+  ChangeCredentialsRequest,
   CreateIncidentRequest,
   CreateIncidentResponse,
+  CreateServiceRequest,
   Diagnosis,
   EvidenceRequest,
   EvidenceResponse,
   Incident,
   IncidentListResponse,
+  InjectFaultRequest,
+  InjectFaultResponse,
   LoginRequest,
   LoginResponse,
   PendingApprovalsResponse,
@@ -18,6 +22,7 @@ import type {
   ServiceDetails,
   ServiceListResponse,
   VerificationResponse,
+  VerifyActionRequest,
 } from './types'
 
 /**
@@ -30,10 +35,16 @@ import type {
 export interface OrbitApi {
   /** §5.1 POST /auth/login */
   login(req: LoginRequest): Promise<LoginResponse>
+  /** POST /auth/change-credentials — first-login rotation gate. */
+  changeCredentials(req: ChangeCredentialsRequest): Promise<LoginResponse>
   /** §6.1 GET /projects */
   getProjects(): Promise<ProjectListResponse>
   /** §7.1 GET /projects/{projectId}/services */
   getServices(projectId: string): Promise<ServiceListResponse>
+  /** POST /projects/{projectId}/services — register a workload. */
+  createService(projectId: string, req: CreateServiceRequest): Promise<ServiceDetails>
+  /** POST /services/{serviceId}/inject-fault — demo telemetry fault. */
+  injectFault(serviceId: string, req: InjectFaultRequest): Promise<InjectFaultResponse>
   /** §7.2 GET /services/{serviceId} */
   getService(serviceId: string): Promise<ServiceDetails>
   /** §8.3 GET /projects/{projectId}/incidents */
@@ -59,7 +70,7 @@ export interface OrbitApi {
   /** §13.3 POST /approvals/{approvalId}/reject */
   reject(approvalId: string, req: ApprovalDecisionRequest): Promise<Approval>
   /** §14.1 POST /actions/{actionId}/verify */
-  verifyAction(actionId: string): Promise<VerificationResponse>
+  verifyAction(actionId: string, req?: VerifyActionRequest): Promise<VerificationResponse>
   /** §15.1 GET /incidents/{incidentId}/audit */
   getIncidentAudit(incidentId: string): Promise<AuditResponse>
 }

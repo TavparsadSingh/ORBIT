@@ -41,8 +41,13 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 /** Real backend implementation — every path mirrors docs/API_AND_TOOLS.md. */
 export const httpApi: OrbitApi = {
   login: (req) => request('POST', '/auth/login', req),
+  changeCredentials: (req) => request('POST', '/auth/change-credentials', req),
   getProjects: () => request('GET', '/projects'),
   getServices: (projectId) => request('GET', `/projects/${encodeURIComponent(projectId)}/services`),
+  createService: (projectId, req) =>
+    request('POST', `/projects/${encodeURIComponent(projectId)}/services`, req),
+  injectFault: (serviceId, req) =>
+    request('POST', `/services/${encodeURIComponent(serviceId)}/inject-fault`, req),
   getService: (serviceId) => request('GET', `/services/${encodeURIComponent(serviceId)}`),
   getIncidents: (projectId) => request('GET', `/projects/${encodeURIComponent(projectId)}/incidents`),
   getIncident: (incidentId) => request('GET', `/incidents/${encodeURIComponent(incidentId)}`),
@@ -59,6 +64,7 @@ export const httpApi: OrbitApi = {
     request('POST', `/approvals/${encodeURIComponent(approvalId)}/approve`, req),
   reject: (approvalId, req) =>
     request('POST', `/approvals/${encodeURIComponent(approvalId)}/reject`, req),
-  verifyAction: (actionId) => request('POST', `/actions/${encodeURIComponent(actionId)}/verify`),
+  verifyAction: (actionId, req) =>
+    request('POST', `/actions/${encodeURIComponent(actionId)}/verify`, req),
   getIncidentAudit: (incidentId) => request('GET', `/incidents/${encodeURIComponent(incidentId)}/audit`),
 }

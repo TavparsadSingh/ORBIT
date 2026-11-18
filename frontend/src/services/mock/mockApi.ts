@@ -293,6 +293,103 @@ export const mockApi: OrbitApi = {
     return { user: sessionUser, session: { authenticated: true } }
   },
 
+  async changeCredentials(req) {
+    const actor = requireSession()
+    await delay(WRITE_DELAY)
+    if (!req.newUsername?.trim() || !req.newPassword || req.newPassword.trim().length < 5) {
+      throw new ApiCallError('INVALID_PARAMETERS', 'New username required and password must be at least 5 characters.')
+    }
+    sessionUser = { ...actor, username: req.newUsername.trim() }
+    saveUser(sessionUser)
+    return { user: sessionUser, session: { authenticated: true, mustChangeCredentials: false } }
+  },
+
+  async createService(projectId, req) {
+    requireSession()
+    await delay(WRITE_DELAY)
+    findProject(projectId)
+    const name = req.name?.trim().toLowerCase()
+    if (!name) {
+      throw new ApiCallError('INVALID_PARAMETERS', 'Service name is required.')
+    }
+    if (store.services.some((service) => service.name === name)) {
+      throw new ApiCallError('INVALID_REQUEST', `Service "${name}" already exists.`)
+    }
+    const replicas = Math.max(1, req.replicas ?? 1)
+    const now = nowIso()
+    const service: ServiceDetails = {
+      id: `svc-${name}-${store.services.length + 1}`,
+      name,
+      namespace: req.namespace?.trim() || 'orbit-demo',
+      status: 'HEALTHY',
+      cpuPercent: 18,
+      memoryUsageMb: 196,
+      memoryLimitMb: 512,
+      restartCount: 0,
+      readyReplicas: replicas,
+      desiredReplicas: replicas,
+      projectId,
+      workload: `deployment/${name}`,
+      deployment: {
+        name,
+        image: req.image?.trim() || `registry.orbit.internal/${name}:v1.0`,
+        revision: 1,
+        previousRevision: null,
+        replicas,
+        availableReplicas: replicas,
+        updatedAt: now,
+      },
+      health: { readyReplicas: replicas, restartsLastHour: 0, lastScannedAt: now },
+    }
+    store.services.push(service)
+    saveStore(store)
+    return { ...service }
+  },
+
+  async injectFault(serviceId, req) {
+    requireSession()
+    await delay(WRITE_DELAY)
+    const service = findService(serviceId)
+    const faultType = req.faultType
+    service.status = faultType === 'HIGH_LATENCY' ? 'DEGRADED' : 'UNHEALTHY'
+    service.cpuPercent = faultType === 'HIGH_LATENCY' ? 94 : 76
+    service.memoryUsageMb = faultType === 'PERSISTENT_OOM' || faultType === 'OOM_KILLED' ? 512 : 420
+    service.restartCount = (service.restartCount ?? 0) + 3
+    service.health.restartsLastHour += 3
+    service.health.lastScannedAt = nowIso()
+
+    const incidentId = `INC-${pad(store.counters.incident++)}`
+    const record: MockIncidentRecord = {
+      id: incidentId,
+      serviceId: service.id,
+      serviceName: service.name,
+      namespace: service.namespace,
+      failureType: faultType,
+      source: 'OPERATOR',
+      status: 'INVESTIGATING',
+      createdAt: nowIso(),
+      description: `Fault injection (${faultType}) triggered on service ${service.name}`,
+      expectedVerificationOutcome: faultType === 'PERSISTENT_OOM' ? 'FAILED' : 'SUCCESS',
+      evidence: null,
+      diagnosis: null,
+      action: null,
+      approval: null,
+      verification: null,
+    }
+    store.incidents.push(record)
+    store.audit[incidentId] = []
+    appendAudit(record, 'Incident Detected', `${faultType} injected into ${service.name}`)
+    saveStore(store)
+
+    return {
+      incidentId,
+      incidentNumber: incidentId,
+      serviceId: service.id,
+      faultType,
+      serviceStatus: service.status,
+    }
+  },
+
   async getProjects() {
     requireSession()
     await delay(READ_DELAY)
@@ -306,7 +403,18 @@ export const mockApi: OrbitApi = {
     return {
       services: store.services
         .filter((service) => service.projectId === projectId)
-        .map((service) => ({ id: service.id, name: service.name, namespace: service.namespace, status: service.status })),
+        .map((service) => ({
+          id: service.id,
+          name: service.name,
+          namespace: service.namespace,
+          status: service.status,
+          cpuPercent: service.cpuPercent ?? (service.status === 'HEALTHY' ? 24 : 82),
+          memoryUsageMb: service.memoryUsageMb ?? (service.status === 'HEALTHY' ? 220 : 486),
+          memoryLimitMb: service.memoryLimitMb ?? 512,
+          restartCount: service.restartCount ?? service.health.restartsLastHour,
+          readyReplicas: service.readyReplicas ?? service.health.readyReplicas,
+          desiredReplicas: service.desiredReplicas ?? service.deployment.replicas,
+        })),
     }
   },
 
@@ -314,7 +422,17 @@ export const mockApi: OrbitApi = {
     requireSession()
     await delay(READ_DELAY)
     const service = findService(serviceId)
-    return { ...service, deployment: { ...service.deployment }, health: { ...service.health } }
+    return {
+      ...service,
+      cpuPercent: service.cpuPercent ?? (service.status === 'HEALTHY' ? 24 : 82),
+      memoryUsageMb: service.memoryUsageMb ?? (service.status === 'HEALTHY' ? 220 : 486),
+      memoryLimitMb: service.memoryLimitMb ?? 512,
+      restartCount: service.restartCount ?? service.health.restartsLastHour,
+      readyReplicas: service.readyReplicas ?? service.health.readyReplicas,
+      desiredReplicas: service.desiredReplicas ?? service.deployment.replicas,
+      deployment: { ...service.deployment },
+      health: { ...service.health },
+    }
   },
 
   async getIncidents(projectId) {
@@ -550,7 +668,7 @@ export const mockApi: OrbitApi = {
     return { ...approval }
   },
 
-  async verifyAction(actionId) {
+  async verifyAction(actionId, req) {
     requireSession()
     const { record, action } = findAction(actionId)
     if (action.state !== 'EXECUTED' || record.status !== 'EXECUTED') {
@@ -561,7 +679,13 @@ export const mockApi: OrbitApi = {
     appendAudit(record, 'Verification Started', 'Collecting fresh post-action evidence')
     await delay(VERIFY_DELAY)
 
-    const outcome = record.expectedVerificationOutcome
+    const requested = req?.verifyMode
+    const outcome: VerificationStatus =
+      requested === 'SIMULATE_FAILED'
+        ? 'FAILED'
+        : requested === 'SIMULATE_INCONCLUSIVE'
+          ? 'INCONCLUSIVE'
+          : record.expectedVerificationOutcome
     const checks = CHECKS_BY_OUTCOME[outcome]
     record.verification = {
       verificationId: `verify-${pad(store.counters.verification++)}`,
@@ -586,7 +710,7 @@ export const mockApi: OrbitApi = {
       record.outcome = 'Verification failed: recovery not confirmed — see verification checks.'
       appendAudit(record, 'Verification Completed', 'FAILED — application health DEGRADED, relevant metrics CRITICAL')
     } else {
-      action.state = 'EXECUTED'
+      action.state = 'INCONCLUSIVE'
       record.status = 'INCONCLUSIVE'
       record.outcome = 'Verification inconclusive: recovery could not be confirmed.'
       appendAudit(record, 'Verification Completed', 'INCONCLUSIVE — recovery could not be confirmed')

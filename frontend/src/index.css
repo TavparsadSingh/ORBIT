@@ -1,6 +1,36 @@
-/* ORBIT operator UI — plain CSS, clarity over decoration (UI §2). */
+/* ORBIT operator UI — plain CSS, clarity over decoration (UI §2).
+   Default theme is the dark SRE console; `data-theme="light"` restores the
+   original high-contrast light palette. Both themes share the same tokens. */
 
-:root {
+:root,
+:root[data-theme='dark'] {
+  --bg: #0b1120;
+  --surface: #111827;
+  --surface-alt: #0f172a;
+  --border: #1f2a3a;
+  --border-strong: #334155;
+  --text: #e5e7eb;
+  --text-muted: #94a3b8;
+  --brand: #3b82f6;
+  --brand-dark: #2563eb;
+  --ok: #4ade80;
+  --ok-bg: #052e16;
+  --warn: #fbbf24;
+  --warn-bg: #451a03;
+  --danger: #f87171;
+  --danger-bg: #450a0a;
+  --info: #22d3ee;
+  --info-bg: #083344;
+  --neutral-bg: #1e293b;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 8px 24px rgba(0, 0, 0, 0.35);
+  --terminal-bg: #05080f;
+  --terminal-border: #1e293b;
+  --radius: 10px;
+  --mono: ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace;
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
   --bg: #f4f6f9;
   --surface: #ffffff;
   --surface-alt: #f8fafc;
@@ -20,8 +50,9 @@
   --info-bg: #cffafe;
   --neutral-bg: #eef2f7;
   --shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 4px 12px rgba(15, 23, 42, 0.05);
-  --radius: 10px;
-  --mono: ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace;
+  --terminal-bg: #0b1120;
+  --terminal-border: #1f2a3a;
+  color-scheme: light;
 }
 
 * {
@@ -1106,8 +1137,8 @@ a:hover {
   justify-content: center;
   padding: 24px;
   background:
-    radial-gradient(1000px 500px at 15% -10%, #dbeafe 0%, transparent 60%),
-    radial-gradient(800px 420px at 110% 10%, #cffafe 0%, transparent 55%),
+    radial-gradient(1000px 500px at 15% -10%, rgba(59, 130, 246, 0.18) 0%, transparent 60%),
+    radial-gradient(800px 420px at 110% 10%, rgba(34, 211, 238, 0.14) 0%, transparent 55%),
     var(--bg);
 }
 
@@ -1274,3 +1305,361 @@ a:hover {
   flex-wrap: wrap;
 }
 
+
+/* ----------------------------------------------------------- theme toggle */
+
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--surface-alt);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 4px 11px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.theme-toggle:hover {
+  color: var(--text);
+  background: var(--neutral-bg);
+}
+
+.theme-toggle-label {
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* --------------------------------------------------------- live telemetry */
+
+.live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  padding: 4px 6px 4px 11px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.live-pill-on {
+  border-color: color-mix(in srgb, var(--ok) 55%, transparent);
+  color: var(--ok);
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex: none;
+}
+
+.live-dot-on {
+  background: var(--ok);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 60%, transparent);
+  animation: live-pulse 1.8s infinite;
+}
+
+@keyframes live-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 55%, transparent); }
+  70% { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+.live-toggle {
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text);
+  background: var(--neutral-bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.live-toggle:hover {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+
+/* ---------------------------------------------------------- utilization */
+
+.util {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 92px;
+}
+
+.util-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.util-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.util-value {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.util-value-ok { color: var(--ok); }
+.util-value-warn { color: var(--warn); }
+.util-value-danger { color: var(--danger); }
+
+.util-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--neutral-bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.util-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.45s ease, background 0.3s ease;
+}
+
+.util-fill-ok { background: linear-gradient(90deg, #16a34a, var(--ok)); }
+.util-fill-warn { background: linear-gradient(90deg, #d97706, var(--warn)); }
+.util-fill-danger { background: linear-gradient(90deg, #b91c1c, var(--danger)); }
+
+.util-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+}
+
+@media (max-width: 760px) {
+  .util-row { grid-template-columns: 1fr; }
+}
+
+.util-restarts {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.util-cell { min-width: 120px; }
+
+.service-live-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1.2;
+  min-width: 120px;
+}
+
+.restart-count {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ok);
+  font-variant-numeric: tabular-nums;
+}
+
+.restart-count-warn {
+  color: var(--warn);
+}
+
+/* ------------------------------------------------------------ log viewer */
+
+.log-viewer {
+  background: var(--terminal-bg);
+  border: 1px solid var(--terminal-border);
+  border-radius: 8px;
+  padding: 8px 0;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-x: auto;
+  color: #cbd5e1;
+}
+
+.log-viewer-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px 8px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--terminal-border);
+  color: #64748b;
+  font-size: 11px;
+}
+
+.log-count {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.log-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 2px 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.log-line:hover {
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.log-line-warn { background: rgba(251, 191, 36, 0.07); }
+.log-line-danger { background: rgba(248, 113, 113, 0.09); }
+
+.log-time {
+  flex: none;
+  color: #64748b;
+  font-size: 11.5px;
+}
+
+.log-level {
+  flex: none;
+  min-width: 42px;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.log-level-info { color: #38bdf8; }
+.log-level-warn { color: #fbbf24; }
+.log-level-danger { color: #f87171; }
+
+.log-reason {
+  flex: none;
+  min-width: 84px;
+  color: #94a3b8;
+}
+
+.log-msg { flex: 1; }
+
+.log-hl {
+  background: transparent;
+  color: #fca5a5;
+  font-weight: 700;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+.log-line-warn .log-hl {
+  color: #fbbf24;
+}
+
+.json-view {
+  background: var(--terminal-bg);
+  border: 1px solid var(--terminal-border);
+  border-radius: 6px;
+  color: #cbd5e1;
+}
+
+/* ----------------------------------------------- form controls / modals */
+
+.text-input {
+  font: inherit;
+  font-size: 14px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.text-input:focus {
+  outline: 2px solid color-mix(in srgb, var(--info) 35%, transparent);
+  border-color: var(--info);
+}
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.verify-start {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.verify-start .text-input {
+  width: auto;
+  min-width: 250px;
+}
+
+/* --------------------------------------------------- dark-mode contrast */
+
+.badge-ok { border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.badge-warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.badge-danger { border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.badge-info { border-color: color-mix(in srgb, var(--info) 45%, transparent); }
+
+.notice-success { border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.notice-danger { border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.notice-warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.notice-info { border-color: color-mix(in srgb, var(--info) 45%, transparent); }
+
+.step-ok { border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.step-info { border-color: color-mix(in srgb, var(--info) 45%, transparent); }
+.step-warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.step-danger { border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+
+.verify-ok { border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.verify-danger { border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.verify-warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+
+.failed-recovery { border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+
+.callout { color: var(--info); }
+.callout-warn { color: var(--warn); }
+.callout-danger { color: var(--danger); }
+
+.step-flag { background: color-mix(in srgb, var(--surface) 65%, transparent); }
+
+.modal-backdrop { background: rgba(2, 6, 23, 0.72); }
+
+::selection { background: color-mix(in srgb, var(--brand) 45%, transparent); }
+
+* { scrollbar-color: var(--border-strong) transparent; }

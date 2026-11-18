@@ -37,6 +37,12 @@ public class ProjectServiceDto {
         private String name;
         private String namespace;
         private String status;
+        private int cpuPercent;
+        private int memoryUsageMb;
+        private int memoryLimitMb;
+        private int restartCount;
+        private int readyReplicas;
+        private int desiredReplicas;
 
         public ServiceSummaryDto() {}
         public ServiceSummaryDto(String id, String name, String namespace, String status) {
@@ -44,6 +50,18 @@ public class ProjectServiceDto {
             this.name = name;
             this.namespace = namespace;
             this.status = status;
+        }
+
+        public ServiceSummaryDto(String id, String name, String namespace, String status,
+                                 int cpuPercent, int memoryUsageMb, int memoryLimitMb,
+                                 int restartCount, int readyReplicas, int desiredReplicas) {
+            this(id, name, namespace, status);
+            this.cpuPercent = cpuPercent;
+            this.memoryUsageMb = memoryUsageMb;
+            this.memoryLimitMb = memoryLimitMb;
+            this.restartCount = restartCount;
+            this.readyReplicas = readyReplicas;
+            this.desiredReplicas = desiredReplicas;
         }
 
         public String getId() { return id; }
@@ -54,6 +72,18 @@ public class ProjectServiceDto {
         public void setNamespace(String namespace) { this.namespace = namespace; }
         public String getStatus() { return status; }
         public void setStatus(String status) { this.status = status; }
+        public int getCpuPercent() { return cpuPercent; }
+        public void setCpuPercent(int cpuPercent) { this.cpuPercent = cpuPercent; }
+        public int getMemoryUsageMb() { return memoryUsageMb; }
+        public void setMemoryUsageMb(int memoryUsageMb) { this.memoryUsageMb = memoryUsageMb; }
+        public int getMemoryLimitMb() { return memoryLimitMb; }
+        public void setMemoryLimitMb(int memoryLimitMb) { this.memoryLimitMb = memoryLimitMb; }
+        public int getRestartCount() { return restartCount; }
+        public void setRestartCount(int restartCount) { this.restartCount = restartCount; }
+        public int getReadyReplicas() { return readyReplicas; }
+        public void setReadyReplicas(int readyReplicas) { this.readyReplicas = readyReplicas; }
+        public int getDesiredReplicas() { return desiredReplicas; }
+        public void setDesiredReplicas(int desiredReplicas) { this.desiredReplicas = desiredReplicas; }
     }
 
     public static class ServiceListResponse {

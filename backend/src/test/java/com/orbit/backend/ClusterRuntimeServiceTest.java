@@ -64,4 +64,31 @@ class ClusterRuntimeServiceTest {
         assertEquals(4, w.getReadyReplicas());
         assertEquals("HEALTHY", w.getStatus());
     }
+
+    @Test
+    void verificationSupportsAllThreeOutcomes() {
+        runtime.injectFault("svc-orders", "CRASH_LOOP_BACKOFF");
+        runtime.executeRollback("svc-orders", 1);
+
+        Map<String, Object> success = runtime.verifyAction("svc-orders");
+        assertEquals("SUCCESS", success.get("status"));
+
+        Map<String, Object> failed = runtime.verifyAction("svc-orders", "SIMULATE_FAILED");
+        assertEquals("FAILED", failed.get("status"));
+
+        Map<String, Object> inconclusive = runtime.verifyAction("svc-orders", "SIMULATE_INCONCLUSIVE");
+        assertEquals("INCONCLUSIVE", inconclusive.get("status"));
+        assertTrue(inconclusive.get("checks") instanceof Map);
+    }
+
+    @Test
+    void persistentOomSurvivesRemediationAndVerifiesFailed() {
+        runtime.injectFault("svc-orders", "PERSISTENT_OOM");
+        runtime.executeRestart("svc-orders");
+
+        ClusterRuntimeService.ClusterWorkload w = runtime.getWorkload("svc-orders");
+        assertEquals("UNHEALTHY", w.getStatus());
+        assertEquals("OOMKilled", w.getPodPhase());
+        assertEquals("FAILED", runtime.verifyAction("svc-orders").get("status"));
+    }
 }

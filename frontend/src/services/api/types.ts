@@ -60,6 +60,13 @@ export interface LoginResponse {
   session: Session
 }
 
+/** §5.x credential rotation — first-login gate (server-enforced). */
+export interface ChangeCredentialsRequest {
+  currentPassword?: string
+  newUsername: string
+  newPassword: string
+}
+
 /* ----------------------------------------------------------------- projects */
 
 export interface Project {
@@ -81,6 +88,13 @@ export interface ServiceSummary {
   name: string
   namespace: string
   status: ServiceStatus
+  /** Live utilization (Spring `ClusterRuntimeService`); optional for older records. */
+  cpuPercent?: number
+  memoryUsageMb?: number
+  memoryLimitMb?: number
+  restartCount?: number
+  readyReplicas?: number
+  desiredReplicas?: number
 }
 
 /** Deployment information — UI §7 "Deployment information". */
@@ -111,6 +125,34 @@ export interface ServiceDetails extends ServiceSummary {
 
 export interface ServiceListResponse {
   services: ServiceSummary[]
+}
+
+/** Dynamic workload registration (Spring `POST /projects/{projectId}/services`). */
+export interface CreateServiceRequest {
+  name: string
+  namespace?: string
+  image?: string
+  replicas?: number
+}
+
+/** Operator-triggered fault injection (`POST /services/{serviceId}/inject-fault`). */
+export type FaultType =
+  | 'CRASH_LOOP_BACKOFF'
+  | 'OOM_KILLED'
+  | 'IMAGE_PULL_BACKOFF'
+  | 'HIGH_LATENCY'
+  | 'PERSISTENT_OOM'
+
+export interface InjectFaultRequest {
+  faultType: FaultType
+}
+
+export interface InjectFaultResponse {
+  incidentId: string
+  incidentNumber: string
+  serviceId: string
+  faultType: string
+  serviceStatus: string
 }
 
 /* ---------------------------------------------------------------- incidents */
@@ -283,6 +325,7 @@ export type ActionState =
   | 'EXECUTING'
   | 'EXECUTED'
   | 'FAILED'
+  | 'INCONCLUSIVE'
   | 'VERIFIED'
 
 /** Policy check result — UI §14. */
@@ -347,6 +390,13 @@ export interface PendingApprovalsResponse {
 /* -------------------------------------------------------------- verification */
 
 export type VerificationStatus = 'SUCCESS' | 'FAILED' | 'INCONCLUSIVE'
+
+/** Demo control for the 3-valued post-action verification branch. */
+export type VerificationMode = 'AUTO' | 'SIMULATE_FAILED' | 'SIMULATE_INCONCLUSIVE'
+
+export interface VerifyActionRequest {
+  verifyMode?: VerificationMode
+}
 
 /** API_AND_TOOLS.md §14.1 example checks. */
 export interface VerificationChecks {

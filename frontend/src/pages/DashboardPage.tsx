@@ -1,15 +1,18 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge } from '../components/Badge'
 import { Button } from '../components/Button'
 import { Card } from '../components/Card'
 import { EmptyState } from '../components/EmptyState'
 import { ErrorState } from '../components/ErrorState'
+import { LiveTelemetryPill } from '../components/LiveTelemetryPill'
 import { LoadingState } from '../components/LoadingState'
+import { UtilizationBar } from '../components/UtilizationBar'
 import { NewIncidentModal } from '../components/incident/NewIncidentModal'
 import { RegisterServiceModal } from '../components/service/RegisterServiceModal'
 import { WorkflowLegend } from '../components/WorkflowLegend'
 import { useAsyncData } from '../hooks/useAsyncData'
+import { useLiveTelemetry } from '../hooks/useLiveTelemetry'
 import { api } from '../services/api'
 import type { Approval, Incident, IncidentSummary, ServiceSummary } from '../services/api/types'
 import { formatDateTime } from '../utils/format'
@@ -80,12 +83,25 @@ export default function DashboardPage() {
   const { data, error, loading, reload } = useAsyncData(loadDashboard, 'dashboard')
   const [showNewModal, setShowNewModal] = useState(false)
   const [showRegisterModal, setShowRegisterModal] = useState(false)
+  const [liveServices, setLiveServices] = useState<ServiceSummary[] | null>(null)
+  const projectIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    projectIdRef.current = data?.projectId ?? null
+  }, [data?.projectId])
+
+  const liveSync = useLiveTelemetry(async () => {
+    const projectId = projectIdRef.current
+    if (!projectId) return
+    const response = await api.getServices(projectId)
+    setLiveServices(response.services)
+  })
 
   if (loading && !data) return <LoadingState message="Loading dashboard…" />
   if (error) return <ErrorState error={error} onRetry={reload} />
   if (!data) return null
 
-  const { services, summaries, approvals, recentActions, recentVerifications, projectId } = data
+  const { summaries, approvals, recentActions, recentVerifications, projectId } = data
+  const services = liveServices ?? data.services
   const active = summaries.filter((summary) => !isTerminal(summary.status))
   const healthy = services.filter((service) => service.status === 'HEALTHY').length
   const degraded = services.filter((service) => service.status === 'DEGRADED').length
@@ -99,7 +115,8 @@ export default function DashboardPage() {
           <h1>Dashboard</h1>
           <p className="page-sub">Operational overview — services, incidents, approvals, recovery outcomes.</p>
         </div>
-        <div style={{ display: 'flex', gap: '0.6rem' }}>
+        <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <LiveTelemetryPill live={liveSync.live} onToggle={liveSync.toggle} />
           <Button variant="ghost" onClick={() => setShowRegisterModal(true)}>
             + Register Service
           </Button>
@@ -138,6 +155,20 @@ export default function DashboardPage() {
                   <li key={service.id} className="service-list-item">
                     <Link to={`/services/${service.id}`}>{service.name}</Link>
                     <span className="muted">{service.namespace}</span>
+                    <div className="service-live-metrics">
+                      <UtilizationBar
+                        label="CPU"
+                        value={service.cpuPercent ?? 0}
+                        max={100}
+                        text={`${service.cpuPercent ?? 0}%`}
+                      />
+                      <UtilizationBar
+                        label="MEM"
+                        value={service.memoryUsageMb ?? 0}
+                        max={service.memoryLimitMb ?? 512}
+                        text={`${service.memoryUsageMb ?? 0}/${service.memoryLimitMb ?? 512} MB`}
+                      />
+                    </div>
                     <Badge tone={statusTone(service.status)}>{service.status}</Badge>
                   </li>
                 ))}
