@@ -34,7 +34,7 @@ function Wait-ForHealth([string]$url, [string]$name, [int]$TimeoutSec = 60) {
     Write-Host "   Waiting for $name at $url ..." -NoNewline
     while ((Get-Date) -lt $deadline) {
         try {
-            $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2 -ErrorAction SilentlyContinue
+            $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 5 -ErrorAction SilentlyContinue
             if ($r.StatusCode -eq 200) {
                 Write-Host " ready!" -ForegroundColor Green
                 return $true
@@ -93,10 +93,10 @@ $ErrorActionPreference = $savedEAP
 # Ollama Local LLM (Non-blocking pre-flight)
 $ollamaReady = $false
 try {
-    $ollamaTags = Invoke-RestMethod -Uri "http://localhost:11434/api/tags" -TimeoutSec 2 -ErrorAction Stop
+    $ollamaTags = Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/tags" -TimeoutSec 3 -ErrorAction Stop
     $modelNames = $ollamaTags.models | ForEach-Object { $_.name }
     if ($modelNames -contains "qwen2.5-coder:7b" -or ($modelNames | Where-Object { $_ -like "qwen2.5-coder:7b*" })) {
-        Write-Ok "Ollama: http://localhost:11434 reachable (model: qwen2.5-coder:7b loaded)"
+        Write-Ok "Ollama: 127.0.0.1:11434 reachable (model: qwen2.5-coder:7b loaded)"
         $ollamaReady = $true
     } else {
         Write-Host "⚠  Ollama reachable on :11434, but 'qwen2.5-coder:7b' not listed. Run: ollama pull qwen2.5-coder:7b" -ForegroundColor Yellow
@@ -167,9 +167,9 @@ Write-Ok "Frontend process started (Job ID: $($frontendJob.Id))"
 # ------------------------------------------------------------------
 Write-Step "Health-checking all services (up to 90 seconds each) ..."
 
-$aiOk       = Wait-ForHealth "http://localhost:8000/ai/v1/health"       "AI Service"  90
-$backendOk  = Wait-ForHealth "http://localhost:8080/api/v1/health"      "Backend"     120
-$frontendOk = Wait-ForHealth "http://localhost:5173"                     "Frontend"    60
+$aiOk       = Wait-ForHealth "http://127.0.0.1:8000/ai/v1/health"       "AI Service"  90
+$backendOk  = Wait-ForHealth "http://127.0.0.1:8080/api/v1/health"      "Backend"     120
+$frontendOk = Wait-ForHealth "http://127.0.0.1:5173"                     "Frontend"    60
 
 # ------------------------------------------------------------------
 # 5. Summary

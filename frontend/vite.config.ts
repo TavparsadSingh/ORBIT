@@ -4,4 +4,8 @@ import { defineConfig } from 'vite'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
+  server: {
+    host: '0.0.0.0',   // Bind all interfaces so health checks on 127.0.0.1 work
+    port: 5173,
+  },
 })
