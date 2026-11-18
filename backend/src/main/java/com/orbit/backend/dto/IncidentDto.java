@@ -117,6 +117,42 @@ public class IncidentDto {
         public void setEvidence(Map<String, Object> evidence) { this.evidence = evidence; }
     }
 
+    public static class AgentTraceStep {
+        private String node;
+        private int durationMs;
+        private String summary;
+
+        public AgentTraceStep() {}
+        public AgentTraceStep(String node, int durationMs, String summary) {
+            this.node = node;
+            this.durationMs = durationMs;
+            this.summary = summary;
+        }
+
+        public String getNode() { return node; }
+        public void setNode(String node) { this.node = node; }
+        public int getDurationMs() { return durationMs; }
+        public void setDurationMs(int durationMs) { this.durationMs = durationMs; }
+        public String getSummary() { return summary; }
+        public void setSummary(String summary) { this.summary = summary; }
+    }
+
+    public static class SecurityFlags {
+        private boolean promptInjectionDetected;
+        private List<String> sanitizedInputs;
+
+        public SecurityFlags() {}
+        public SecurityFlags(boolean promptInjectionDetected, List<String> sanitizedInputs) {
+            this.promptInjectionDetected = promptInjectionDetected;
+            this.sanitizedInputs = sanitizedInputs;
+        }
+
+        public boolean isPromptInjectionDetected() { return promptInjectionDetected; }
+        public void setPromptInjectionDetected(boolean promptInjectionDetected) { this.promptInjectionDetected = promptInjectionDetected; }
+        public List<String> getSanitizedInputs() { return sanitizedInputs; }
+        public void setSanitizedInputs(List<String> sanitizedInputs) { this.sanitizedInputs = sanitizedInputs; }
+    }
+
     public static class DiagnosisDetail {
         private String category;
         private String summary;
@@ -124,6 +160,10 @@ public class IncidentDto {
         private List<String> evidenceReferences;
         private String explanation;
         private String modelUsed = "ollama/qwen2.5-coder:7b";
+        private List<AgentTraceStep> agentTrace;
+        private SecurityFlags securityFlags;
+        private Map<String, Object> aiRequest;
+        private Map<String, Object> aiResponse;
 
         public DiagnosisDetail() {}
         public DiagnosisDetail(String category, String summary, double confidence, List<String> evidenceReferences, String explanation) {
@@ -156,6 +196,14 @@ public class IncidentDto {
         public void setExplanation(String explanation) { this.explanation = explanation; }
         public String getModelUsed() { return modelUsed; }
         public void setModelUsed(String modelUsed) { this.modelUsed = modelUsed; }
+        public List<AgentTraceStep> getAgentTrace() { return agentTrace; }
+        public void setAgentTrace(List<AgentTraceStep> agentTrace) { this.agentTrace = agentTrace; }
+        public SecurityFlags getSecurityFlags() { return securityFlags; }
+        public void setSecurityFlags(SecurityFlags securityFlags) { this.securityFlags = securityFlags; }
+        public Map<String, Object> getAiRequest() { return aiRequest; }
+        public void setAiRequest(Map<String, Object> aiRequest) { this.aiRequest = aiRequest; }
+        public Map<String, Object> getAiResponse() { return aiResponse; }
+        public void setAiResponse(Map<String, Object> aiResponse) { this.aiResponse = aiResponse; }
     }
 
     public static class DiagnosisResponse {

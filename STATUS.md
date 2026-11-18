@@ -5,7 +5,7 @@
 - **Phase**: Phase 1 — Semester MVP Full-Stack Prototype
 - **Milestone**: Full-Stack Demonstration Prototype (Class-Demo Ready)
 - **Status**: Operational across all 3 tiers (AI Service, Control Plane Backend, React Frontend)
-- **Verification**: 128/128 tests passing (8 Python pytest, 14 Java JUnit, 106 React Vitest), 0 lint errors, build clean
+- **Verification**: 130/130 tests passing (8 Python pytest, 16 Java JUnit, 106 React Vitest), 0 lint errors, build clean
 
 ## Completed Work
 
@@ -39,13 +39,13 @@
   - 8/8 pytest passing (including live Ollama inference and offline fallback unit tests)
 - [x] Spring Boot Control Plane Backend (`backend/` on `:8080`):
   - 9 JPA entities and repositories (Users, Projects, Services, Deployments, Incidents, Diagnoses, Actions, Approvals, AuditLogs)
-  - H2 file-backed default persistence with PostgreSQL compatibility mode
+  - H2 file-backed runtime persistence at `backend/data/orbitdb.mv.db` (PostgreSQL compatibility mode); `ddl-auto: update`, `flyway.enabled: false`. The PostgreSQL/Flyway path is not active.
   - BCrypt password encryption & HMAC-SHA256 JWT auth with HttpOnly cookie handling
-  - First-time login credential rotation gate
-  - Stateful `ClusterRuntimeService` simulating Kubernetes workloads, pods, events, logs, metrics, and faults
+  - First-time login credential rotation gate (enforced server-side by `AuthInterceptor`)
+  - Stateful `ClusterRuntimeService` simulating Kubernetes workloads, pods, events, logs, metrics, and faults. All Kubernetes/telemetry data is in-JVM; live Kind/Minikube and Prometheus integration is not built yet.
   - Deterministic `PolicyEngine` (scale bounds 1–5, allow-list enforcement)
   - Controlled execution layer (`restart_service`, `rollback_deployment`, `scale_service`) with post-action verification
-  - 14/14 JUnit tests passing
+  - 16/16 JUnit tests passing
 - [x] React 19 Frontend (`frontend/` on `:5173`):
   - Configured for real backend integration (`VITE_USE_MOCK=false`)
   - Non-dismissible First-Login Credential Rotation Modal (`RotateCredentialsModal.tsx`)
@@ -120,6 +120,11 @@ All decisions are frozen in `docs/DECISION_LOG.md`. Key highlights:
 
 ## Last Updated
 
+- 2026-11-18 — Demo-hardening fixes:
+  - Real `agentTrace` and `securityFlags` are now persisted (`DiagnosisEntity.modelMetadata`) and returned by the diagnosis API; `AiWireInspector` renders real node names/durations/summaries, real injection status, and the captured FastAPI request/response wire payload.
+  - `AuthInterceptor` now enforces `mustChangeCredentials` server-side: unrotated sessions receive `403 CREDENTIALS_ROTATION_REQUIRED` outside `/auth/me`, `/auth/change-credentials`, and `/auth/logout`.
+  - `AiClientService` no longer fabricates a diagnosis when the Python AI service is unreachable; it returns `503 AI_SERVICE_UNAVAILABLE` (SEC-11 fail closed).
+  - Verified: 8/8 pytest, 16/16 JUnit, 106/106 Vitest, oxlint clean, production build clean.
 - 2026-11-18 — Class demo build complete. Frontend demo build fully delivered and verified end-to-end. 4 git commits on `main`. See `DEMO_BUILD_CHECKLIST.md` for full details.
   - P0: `sessionStorage` state+auth persistence (F5 survival), Reset Demo button, AuditSection flash fix.
   - P1: NL Intent / Incident Simulator Modal, Policy BLOCKED guardrail demo, `DEMO_SCRIPT.md`.
@@ -128,18 +133,15 @@ All decisions are frozen in `docs/DECISION_LOG.md`. Key highlights:
 
 ## Next AI Agent Task
 
-**Option A (Class Demo Tomorrow):** No code changes needed. The frontend demo build is complete. Run the app with:
-```powershell
-npm --prefix frontend run dev
-# Open http://localhost:5173 in browser
-# Follow DEMO_SCRIPT.md scene-by-scene
-```
+**Class demo:** Launch the full stack with `start-orbit.ps1` (AI service `:8000`, backend `:8080`, frontend `:5173`) and follow `DEMO_SCRIPT.md` scene-by-scene.
 
-**Option B (Post-Demo, Week 1 Continuation):** Set up the Python AI service.
-
-**Scope:** scaffold `ai-service/` (Python + FastAPI + LangGraph) per `docs/TECH_STACK.md` and `docs/AGENT_SPECIFICATION.md`; implements diagnosis/recommendation contract (§16–§18 of `docs/API_AND_TOOLS.md`); no execution authority (AGENTS.md).
+**After the demo (remaining Phase 1 work):**
+1. Replace `ClusterRuntimeService` with a live Kind/Minikube + Prometheus adapter behind the same interface (report §A2). Kubernetes/telemetry today is entirely in-JVM.
+2. Store and validate the AI-proposed recommendation instead of recomputing it in `IncidentController`.
+3. Add GitHub Actions CI and the reproducible evaluation harness.
+4. Re-enable the PostgreSQL/Flyway path only after reconciling `V1__initial_schema.sql` with the JPA entities.
 
 **Read first:**
-1. `docs/DEVELOPMENT_ROADMAP.md` (Week 1 section)
-2. `docs/AGENT_SPECIFICATION.md`
-3. `docs/TECH_STACK.md`
+1. `ORBIT_COMPREHENSIVE_STATUS_AND_VISION_REPORT.md`
+2. `docs/DEVELOPMENT_ROADMAP.md`
+3. `docs/AGENT_SPECIFICATION.md`

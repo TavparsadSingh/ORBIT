@@ -119,10 +119,27 @@ public class IncidentController {
             } catch (Exception ignored) {}
 
             String modelUsed = "ollama/qwen2.5-coder:7b";
+            List<IncidentDto.AgentTraceStep> agentTrace = null;
+            IncidentDto.SecurityFlags securityFlags = null;
+            Map<String, Object> aiRequest = null;
+            Map<String, Object> aiResponse = null;
             try {
-                if (d.getModelMetadata() != null && d.getModelMetadata().contains("modelUsed")) {
+                if (d.getModelMetadata() != null) {
                     Map<String, Object> meta = objectMapper.readValue(d.getModelMetadata(), new TypeReference<Map<String, Object>>() {});
                     modelUsed = (String) meta.getOrDefault("modelUsed", modelUsed);
+                    if (meta.get("agentTrace") != null) {
+                        agentTrace = objectMapper.convertValue(meta.get("agentTrace"),
+                                new TypeReference<List<IncidentDto.AgentTraceStep>>() {});
+                    }
+                    if (meta.get("securityFlags") != null) {
+                        securityFlags = objectMapper.convertValue(meta.get("securityFlags"), IncidentDto.SecurityFlags.class);
+                    }
+                    if (meta.get("aiRequest") instanceof Map) {
+                        aiRequest = (Map<String, Object>) meta.get("aiRequest");
+                    }
+                    if (meta.get("aiResponse") instanceof Map) {
+                        aiResponse = (Map<String, Object>) meta.get("aiResponse");
+                    }
                 }
             } catch (Exception ignored) {}
 
@@ -134,6 +151,10 @@ public class IncidentController {
                     d.getExplanation(),
                     modelUsed
             );
+            detail.setAgentTrace(agentTrace);
+            detail.setSecurityFlags(securityFlags);
+            detail.setAiRequest(aiRequest);
+            detail.setAiResponse(aiResponse);
             dto.setDiagnosis(new IncidentDto.DiagnosisResponse("diag-" + d.getId().toString().substring(0, 8), inc.getIncidentNumber(), detail));
         });
 
@@ -286,8 +307,22 @@ public class IncidentController {
             refsJson = objectMapper.writeValueAsString(refs);
         } catch (Exception ignored) {}
 
-        String modelUsed = (String) aiResult.getOrDefault("modelUsed", "ollama/qwen2.5-coder:7b");
+        String modelUsed = (String) aiResult.getOrDefault("modelUsed", "unknown");
+        Map<String, Object> aiRequest = new LinkedHashMap<>();
+        aiRequest.put("incident", incMap);
+        aiRequest.put("evidence", evidence);
+
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("modelUsed", modelUsed);
+        metadata.put("agentTrace", aiResult.get("agentTrace"));
+        metadata.put("securityFlags", aiResult.get("securityFlags"));
+        metadata.put("aiRequest", aiRequest);
+        metadata.put("aiResponse", aiResult);
+
         String metaJson = "{\"modelUsed\":\"" + modelUsed + "\"}";
+        try {
+            metaJson = objectMapper.writeValueAsString(metadata);
+        } catch (Exception ignored) {}
 
         DiagnosisEntity d = new DiagnosisEntity(
                 diagId,
@@ -317,6 +352,17 @@ public class IncidentController {
         auditLogRepository.save(audit);
 
         IncidentDto.DiagnosisDetail detail = new IncidentDto.DiagnosisDetail(category, summary, confidence, refs, explanation, modelUsed);
+        try {
+            if (aiResult.get("agentTrace") != null) {
+                detail.setAgentTrace(objectMapper.convertValue(aiResult.get("agentTrace"),
+                        new TypeReference<List<IncidentDto.AgentTraceStep>>() {}));
+            }
+            if (aiResult.get("securityFlags") != null) {
+                detail.setSecurityFlags(objectMapper.convertValue(aiResult.get("securityFlags"), IncidentDto.SecurityFlags.class));
+            }
+        } catch (Exception ignored) {}
+        detail.setAiRequest(aiRequest);
+        detail.setAiResponse(aiResult);
         return ResponseEntity.ok(new IncidentDto.DiagnosisResponse("diag-" + diagId.toString().substring(0, 8), inc.getIncidentNumber(), detail));
     }
 

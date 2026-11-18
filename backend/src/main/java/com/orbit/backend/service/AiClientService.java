@@ -1,14 +1,13 @@
 package com.orbit.backend.service;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orbit.backend.dto.ApiException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
-import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.*;
 
@@ -85,46 +84,30 @@ public class AiClientService {
     }
 
     public Map<String, Object> requestDiagnosis(Map<String, Object> incident, Map<String, Object> evidence) {
-        try {
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
-            Map<String, Object> payload = Map.of("incident", incident, "evidence", evidence);
-            HttpEntity<Map<String, Object>> request = new HttpEntity<>(payload, headers);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        Map<String, Object> payload = Map.of("incident", incident, "evidence", evidence);
+        HttpEntity<Map<String, Object>> request = new HttpEntity<>(payload, headers);
 
+        try {
             ResponseEntity<Map> response = restTemplate.postForEntity(baseUrl + "/ai/v1/diagnose", request, Map.class);
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
                 return response.getBody();
             }
+            throw new ApiException(
+                    "AI_SERVICE_UNAVAILABLE",
+                    "Python AI service returned an empty diagnosis response. Failing closed (SEC-11).",
+                    HttpStatus.SERVICE_UNAVAILABLE
+            );
+        } catch (ApiException e) {
+            throw e;
         } catch (Exception e) {
-            // Fallback
+            // SEC-11: never fabricate a diagnosis when the AI service is unreachable.
+            throw new ApiException(
+                    "AI_SERVICE_UNAVAILABLE",
+                    "Python AI service is unreachable at " + baseUrl + ". Diagnosis aborted (fail closed, SEC-11).",
+                    HttpStatus.SERVICE_UNAVAILABLE
+            );
         }
-
-        // Fallback diagnosis when AI service offline
-        String service = (String) incident.getOrDefault("service", "target-service");
-        Map<String, Object> diagnosis = Map.of(
-                "category", "CRASH_LOOP_BACKOFF",
-                "summary", "Container in '" + service + "' repeatedly crashes during initialization.",
-                "confidence", 0.91,
-                "evidenceReferences", List.of("kubernetes.pod.status", "events.0", "logs.0"),
-                "explanation", "Observed CrashLoopBackOff exit code and fatal error trace in application log."
-        );
-        Map<String, Object> recommendation = Map.of(
-                "tool", "rollback_deployment",
-                "parameters", Map.of("serviceId", incident.getOrDefault("serviceId", "svc-orders"), "targetRevision", 1),
-                "reason", "Roll back " + service + " to previous revision 1 to restore stable application code."
-        );
-        List<Map<String, Object>> agentTrace = List.of(
-                Map.of("node", "parse_context", "durationMs", 2, "summary", "Context parsed. Prompt injection: CLEAR."),
-                Map.of("node", "analyze_evidence", "durationMs", 5, "summary", "Anomalies found in pods and logs."),
-                Map.of("node", "synthesize_diagnosis", "durationMs", 4, "summary", "Diagnosed CRASH_LOOP_BACKOFF (91%)."),
-                Map.of("node", "plan_remediation", "durationMs", 2, "summary", "Recommended rollback_deployment.")
-        );
-
-        return Map.of(
-                "diagnosis", diagnosis,
-                "recommendation", recommendation,
-                "agentTrace", agentTrace,
-                "securityFlags", Map.of("promptInjectionDetected", false, "sanitizedInputs", Collections.emptyList())
-        );
     }
 }

@@ -228,6 +228,19 @@ export interface EvidenceResponse {
 
 /* ----------------------------------------------------------------- diagnosis */
 
+/** One executed LangGraph node, returned by FastAPI `/ai/v1/diagnose`. */
+export interface AgentTraceStep {
+  node: string
+  durationMs: number
+  summary: string
+}
+
+/** Untrusted-telemetry sanitizer result, returned by FastAPI `/ai/v1/diagnose`. */
+export interface SecurityFlags {
+  promptInjectionDetected: boolean
+  sanitizedInputs: string[]
+}
+
 /** The diagnosis itself — API_AND_TOOLS.md §10.1 (explanation per UI §12). */
 export interface DiagnosisDetail {
   category: string
@@ -236,6 +249,14 @@ export interface DiagnosisDetail {
   evidenceReferences: string[]
   explanation: string
   modelUsed?: string
+  /** Real per-node LangGraph execution trace (optional for older records). */
+  agentTrace?: AgentTraceStep[]
+  /** Real prompt-injection / sanitizer flags (optional for older records). */
+  securityFlags?: SecurityFlags
+  /** Exact payload Spring Boot sent to FastAPI (`{ incident, evidence }`). */
+  aiRequest?: Record<string, unknown>
+  /** Exact payload FastAPI returned to Spring Boot. */
+  aiResponse?: Record<string, unknown>
 }
 
 /** API_AND_TOOLS.md §10.1 response; also embedded in the incident. */

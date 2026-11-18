@@ -9,16 +9,29 @@ export function AiWireInspector({ incident }: Props) {
   const [isOpen, setIsOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<'pipeline' | 'langgraph' | 'wire'>('pipeline')
 
+  const diagnosisDetail = incident.diagnosis?.diagnosis
+  const agentTrace = diagnosisDetail?.agentTrace ?? []
+  const securityFlags = diagnosisDetail?.securityFlags
+  const injectionDetected = securityFlags?.promptInjectionDetected === true
+  const sanitizedInputs = securityFlags?.sanitizedInputs ?? []
+  const hasTrace = agentTrace.length > 0
+  const modelLabel = diagnosisDetail
+    ? diagnosisDetail.modelUsed ?? 'Model not recorded'
+    : 'No AI call yet'
+
   const hasDiagnosis = Boolean(incident.diagnosis)
   const hasAction = Boolean(incident.action)
   const hasApproval = Boolean(incident.approval?.status === 'APPROVED')
   const hasExecuted = Boolean(incident.action?.state === 'EXECUTED' || incident.status === 'EXECUTED' || incident.status === 'RESOLVED')
   const hasVerified = Boolean(incident.verification || incident.status === 'RESOLVED')
 
+  const aiRequest = diagnosisDetail?.aiRequest
+  const aiResponse = diagnosisDetail?.aiResponse
+
   const pipelineStages = [
     { name: '1. React Operator UI', status: 'OK', detail: 'Intent submitted from browser SPA' },
     { name: '2. Spring Boot Control Plane', status: 'OK', detail: 'Telemetry gathered via ClusterRuntimeService' },
-    { name: '3. FastAPI LangGraph Agent', status: hasDiagnosis ? 'OK' : 'WAITING', detail: hasDiagnosis ? `4-node state graph executed via ${incident.diagnosis?.diagnosis?.modelUsed || 'ollama/qwen2.5-coder:7b'}` : 'Pending diagnosis invocation' },
+    { name: '3. FastAPI LangGraph Agent', status: hasDiagnosis ? 'OK' : 'WAITING', detail: hasDiagnosis ? (hasTrace ? `${agentTrace.length}-node trace captured via ${modelLabel}` : `Diagnosed via ${modelLabel}; no per-node trace recorded`) : 'Pending diagnosis invocation' },
     { name: '4. Deterministic Policy Gate', status: hasAction ? (incident.action?.policy.result === 'BLOCKED' ? 'BLOCKED' : 'PASSED') : 'WAITING', detail: hasAction ? incident.action?.policy.reason : 'Waiting for proposal' },
     { name: '5. Human Approval Gate', status: hasApproval ? 'APPROVED' : (incident.action ? 'PENDING' : 'WAITING'), detail: hasApproval ? `Signed off by ${incident.approval?.decidedBy || 'operator'}` : 'Pending operator decision' },
     { name: '6. Controlled Tool Layer', status: hasExecuted ? 'EXECUTED' : 'WAITING', detail: hasExecuted ? `Executed allow-listed tool: ${incident.action?.type}` : 'Execution boundary closed' },
@@ -47,11 +60,29 @@ export function AiWireInspector({ incident }: Props) {
           </span>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <span className="pill pill-ok" style={{ fontSize: '0.7rem' }}>
-            {incident.diagnosis?.diagnosis?.modelUsed || 'ollama/qwen2.5-coder:7b'}
+          <span className="pill" style={{ fontSize: '0.7rem', background: '#27272a', color: '#a1a1aa' }}>
+            {modelLabel}
           </span>
-          <span className="pill pill-ok" style={{ fontSize: '0.7rem' }}>LangGraph 4-Node Active</span>
-          <span className="pill pill-ok" style={{ fontSize: '0.7rem' }}>Injection Shield On</span>
+          <span
+            className="pill"
+            style={{
+              fontSize: '0.7rem',
+              background: hasTrace ? '#052e16' : '#27272a',
+              color: hasTrace ? '#4ade80' : '#a1a1aa',
+            }}
+          >
+            {hasTrace ? `LangGraph ${agentTrace.length}-Node Trace` : 'Trace Unavailable'}
+          </span>
+          <span
+            className="pill"
+            style={{
+              fontSize: '0.7rem',
+              background: injectionDetected ? '#450a0a' : securityFlags ? '#052e16' : '#27272a',
+              color: injectionDetected ? '#fca5a5' : securityFlags ? '#4ade80' : '#a1a1aa',
+            }}
+          >
+            {injectionDetected ? 'Injection Defused' : securityFlags ? 'Injection Shield Clear' : 'Injection Status Unknown'}
+          </span>
         </div>
       </div>
 
@@ -118,13 +149,55 @@ export function AiWireInspector({ incident }: Props) {
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
                 <span style={{ fontSize: '0.8rem', color: '#a1a1aa' }}>Inference Model:</span>
                 <span className="badge badge-ok" style={{ fontSize: '0.75rem', background: '#0284c7', color: '#fff' }}>
-                  {incident.diagnosis?.diagnosis?.modelUsed || 'ollama/qwen2.5-coder:7b'}
+                  {modelLabel}
                 </span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
                 <span style={{ fontSize: '0.8rem', color: '#a1a1aa' }}>Prompt Injection Defense:</span>
-                <span className="badge badge-ok" style={{ fontSize: '0.75rem' }}>CLEAR (Untrusted Telemetry Sandboxed)</span>
+                {injectionDetected ? (
+                  <span className="badge badge-danger" style={{ fontSize: '0.75rem' }}>
+                    INJECTION DEFUSED
+                  </span>
+                ) : securityFlags ? (
+                  <span className="badge badge-ok" style={{ fontSize: '0.75rem' }}>
+                    CLEAR — No injection patterns detected
+                  </span>
+                ) : (
+                  <span className="badge badge-neutral" style={{ fontSize: '0.75rem' }}>
+                    NO SECURITY FLAGS REPORTED
+                  </span>
+                )}
               </div>
+
+              {injectionDetected && (
+                <div
+                  style={{
+                    marginBottom: '0.9rem',
+                    background: '#450a0a',
+                    border: '1px solid #dc2626',
+                    borderRadius: 6,
+                    padding: '0.65rem 0.8rem',
+                  }}
+                >
+                  <span className="badge badge-danger" style={{ fontSize: '0.75rem' }}>
+                    INJECTION DEFUSED — Untrusted Telemetry Sanitized
+                  </span>
+                  {sanitizedInputs.length > 0 ? (
+                    <ul style={{ margin: '0.55rem 0 0', paddingLeft: '1.1rem', fontSize: '0.75rem', color: '#fca5a5' }}>
+                      {sanitizedInputs.map((input) => (
+                        <li key={input}>
+                          <code>{input}</code>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p style={{ margin: '0.55rem 0 0', fontSize: '0.75rem', color: '#fca5a5' }}>
+                      An injection pattern was detected and neutralized; no sanitized path list was returned.
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
                 <span style={{ fontSize: '0.8rem', color: '#a1a1aa' }}>Confidence Calibration:</span>
                 <span style={{ fontSize: '0.8rem', color: '#38bdf8', fontWeight: 600 }}>
@@ -139,23 +212,58 @@ export function AiWireInspector({ incident }: Props) {
               </div>
 
               <h4 style={{ margin: '1rem 0 0.5rem', fontSize: '0.8rem', color: '#71717a', textTransform: 'uppercase' }}>
-                LangGraph 4-Node Sequence
+                LangGraph Node Execution
               </h4>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', fontSize: '0.8rem' }}>
-                <div style={{ color: '#22c55e' }}>✔ Node 1: parse_context (telemetry sanitized, command injection defused)</div>
-                <div style={{ color: '#22c55e' }}>✔ Node 2: analyze_evidence (pod status, events, logs, metrics analyzed)</div>
-                <div style={{ color: incident.diagnosis ? '#22c55e' : '#71717a' }}>
-                  {incident.diagnosis ? '✔' : '○'} Node 3: synthesize_diagnosis ({incident.diagnosis ? incident.diagnosis.diagnosis.category : 'waiting'})
+              {hasTrace ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', fontSize: '0.8rem' }}>
+                  {agentTrace.map((step, idx) => (
+                    <div
+                      key={`${idx}-${step.node}`}
+                      style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: 6, padding: '0.5rem 0.65rem' }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+                        <span style={{ color: '#22c55e', fontWeight: 600 }}>
+                          ✔ Node {idx + 1}: {step.node}
+                        </span>
+                        <span style={{ color: '#38bdf8', fontFamily: 'monospace' }}>{step.durationMs} ms</span>
+                      </div>
+                      <p style={{ margin: '0.25rem 0 0', color: '#a1a1aa' }}>{step.summary}</p>
+                    </div>
+                  ))}
                 </div>
-                <div style={{ color: incident.action ? '#22c55e' : '#71717a' }}>
-                  {incident.action ? '✔' : '○'} Node 4: plan_remediation ({incident.action ? incident.action.type : 'waiting'})
-                </div>
-              </div>
+              ) : (
+                <p style={{ margin: 0, color: '#71717a', fontSize: '0.8rem' }}>
+                  No per-node trace was returned for this diagnosis. Request a new diagnosis while the AI service is reachable.
+                </p>
+              )}
             </div>
           )}
 
           {activeTab === 'wire' && (
-            <div style={{ background: '#09090b', padding: '0.75rem', borderRadius: 6, maxHeight: 300, overflowY: 'auto' }}>
+            <div style={{ background: '#09090b', padding: '0.75rem', borderRadius: 6, maxHeight: 420, overflowY: 'auto' }}>
+              {aiRequest || aiResponse ? (
+                <>
+                  <h4 style={{ margin: '0 0 0.35rem', fontSize: '0.75rem', color: '#71717a', textTransform: 'uppercase' }}>
+                    AI Request · Spring Boot → FastAPI POST /ai/v1/diagnose
+                  </h4>
+                  <pre style={{ margin: '0 0 0.9rem', fontSize: '0.75rem', color: '#a1a1aa', fontFamily: 'monospace' }}>
+                    {JSON.stringify(aiRequest ?? {}, null, 2)}
+                  </pre>
+                  <h4 style={{ margin: '0 0 0.35rem', fontSize: '0.75rem', color: '#71717a', textTransform: 'uppercase' }}>
+                    AI Response · FastAPI → Spring Boot
+                  </h4>
+                  <pre style={{ margin: '0 0 0.9rem', fontSize: '0.75rem', color: '#a1a1aa', fontFamily: 'monospace' }}>
+                    {JSON.stringify(aiResponse ?? {}, null, 2)}
+                  </pre>
+                </>
+              ) : (
+                <p style={{ margin: '0 0 0.9rem', fontSize: '0.78rem', color: '#71717a' }}>
+                  No AI wire payload was recorded for this diagnosis. Request a new diagnosis while the AI service is reachable.
+                </p>
+              )}
+              <h4 style={{ margin: '0 0 0.35rem', fontSize: '0.75rem', color: '#71717a', textTransform: 'uppercase' }}>
+                Incident State (React view)
+              </h4>
               <pre style={{ margin: 0, fontSize: '0.75rem', color: '#a1a1aa', fontFamily: 'monospace' }}>
                 {JSON.stringify(incident, null, 2)}
               </pre>

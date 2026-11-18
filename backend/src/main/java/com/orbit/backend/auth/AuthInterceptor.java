@@ -54,6 +54,19 @@ public class AuthInterceptor implements HandlerInterceptor {
                 throw new ApiException("USER_INACTIVE", "Account is deactivated.", HttpStatus.FORBIDDEN);
             }
 
+            if (user.isMustChangeCredentials()) {
+                boolean rotationAllowed = path.equals("/api/v1/auth/me")
+                        || path.equals("/api/v1/auth/change-credentials")
+                        || path.equals("/api/v1/auth/logout");
+                if (!rotationAllowed) {
+                    throw new ApiException(
+                            "CREDENTIALS_ROTATION_REQUIRED",
+                            "Default credentials must be rotated before accessing operational endpoints.",
+                            HttpStatus.FORBIDDEN
+                    );
+                }
+            }
+
             request.setAttribute(CURRENT_USER_ATTR, user);
             return true;
         } catch (ApiException e) {
