@@ -7,6 +7,7 @@ import { EmptyState } from '../components/EmptyState'
 import { ErrorState } from '../components/ErrorState'
 import { LoadingState } from '../components/LoadingState'
 import { NoticeBar } from '../components/NoticeBar'
+import { FaultInjector } from '../components/service/FaultInjector'
 import { useAsyncData } from '../hooks/useAsyncData'
 import { api } from '../services/api'
 import type { IncidentSummary, ServiceDetails } from '../services/api/types'
@@ -138,6 +139,8 @@ export default function ServiceDetailsPage() {
           </dl>
         </div>
       </Card>
+
+      <FaultInjector serviceId={service.id} serviceName={service.name} onFaultInjected={reload} />
 
       <Card title="Related incidents">
         {incidents.length === 0 ? (

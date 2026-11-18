@@ -5,6 +5,7 @@ import { env } from '../config/env'
 import { Button } from './Button'
 import { NoticeBar } from './NoticeBar'
 import { resetDemoState } from '../services/mock/mockApi'
+import { RotateCredentialsModal } from './auth/RotateCredentialsModal'
 
 export function AppShell() {
   const { user, logout } = useAuth()
@@ -44,6 +45,15 @@ export function AppShell() {
           </NavLink>
         </nav>
         <div className="topbar-right">
+          {!env.useMock && (
+            <span
+              className="pill"
+              style={{ background: '#064e3b', color: '#6ee7b7', border: '1px solid #059669', fontSize: '0.75rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+              title="Session secured with BCrypt password hashing and HMAC-SHA256 signed HttpOnly JWT"
+            >
+              🔒 BCrypt + JWT Session
+            </span>
+          )}
           {env.useMock && (
             <>
               <span className="pill pill-mock" title="The UI is running against the in-browser mock API (documented contract)">
@@ -68,6 +78,7 @@ export function AppShell() {
         </div>
       </header>
       <main className="main">
+        <RotateCredentialsModal />
         {resetNotice && (
           <div style={{ marginBottom: 16 }}>
             <NoticeBar tone="info" text={resetNotice} onClose={() => setResetNotice(null)} />

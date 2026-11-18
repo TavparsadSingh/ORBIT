@@ -45,6 +45,7 @@ export interface User {
 
 export interface Session {
   authenticated: boolean
+  mustChangeCredentials?: boolean
 }
 
 /** API_AND_TOOLS.md §5.1. */

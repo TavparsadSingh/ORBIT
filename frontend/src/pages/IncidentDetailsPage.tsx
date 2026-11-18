@@ -9,6 +9,7 @@ import { DiagnosisSection } from '../components/incident/DiagnosisSection'
 import { EvidenceSection } from '../components/incident/EvidenceSection'
 import { ExecutionSection } from '../components/incident/ExecutionSection'
 import { IncidentSummaryCard } from '../components/incident/IncidentSummaryCard'
+import { AiWireInspector } from '../components/incident/AiWireInspector'
 import { PolicyApprovalSection } from '../components/incident/PolicyApprovalSection'
 import { RecommendationSection } from '../components/incident/RecommendationSection'
 import { VerificationSection } from '../components/incident/VerificationSection'
@@ -139,6 +140,7 @@ export default function IncidentDetailsPage() {
       {notice && <NoticeBar tone={notice.tone} text={notice.text} onClose={() => setNotice(null)} />}
 
       <IncidentSummaryCard incident={incident} />
+      <AiWireInspector incident={incident} />
       <EvidenceSection incident={incident} busy={busyKey === 'evidence'} onCollect={collectEvidence} />
       <DiagnosisSection incident={incident} busy={busyKey === 'diagnosis'} onRequestDiagnosis={requestDiagnosis} />
       <RecommendationSection incident={incident} busy={busyKey === 'recommendation'} onRecommend={recommend} />

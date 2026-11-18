@@ -1,9 +1,12 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge } from '../components/Badge'
+import { Button } from '../components/Button'
 import { Card } from '../components/Card'
 import { EmptyState } from '../components/EmptyState'
 import { ErrorState } from '../components/ErrorState'
 import { LoadingState } from '../components/LoadingState'
+import { RegisterServiceModal } from '../components/service/RegisterServiceModal'
 import { useAsyncData } from '../hooks/useAsyncData'
 import { api } from '../services/api'
 import type { IncidentSummary, ServiceDetails } from '../services/api/types'
@@ -31,6 +34,7 @@ async function loadServices(): Promise<ServicesData> {
 /** UI §6 — name, namespace, status, deployment/version, active incident. */
 export default function ServicesPage() {
   const { data, error, loading, reload } = useAsyncData(loadServices, 'services')
+  const [showRegisterModal, setShowRegisterModal] = useState(false)
 
   if (loading && !data) return <LoadingState message="Loading services…" />
   if (error) return <ErrorState error={error} onRetry={reload} />
@@ -43,10 +47,21 @@ export default function ServicesPage() {
 
   return (
     <div className="page stack">
-      <div className="page-head">
-        <h1>Services</h1>
-        <p className="page-sub">Registered Phase 1 services and their current operational state.</p>
+      <div className="page-head page-head-row">
+        <div>
+          <h1>Services</h1>
+          <p className="page-sub">Registered Phase 1 services and their current operational state.</p>
+        </div>
+        <Button variant="primary" onClick={() => setShowRegisterModal(true)}>
+          + Register Service
+        </Button>
       </div>
+
+      <RegisterServiceModal
+        isOpen={showRegisterModal}
+        onClose={() => setShowRegisterModal(false)}
+        onServiceCreated={reload}
+      />
 
       <Card>
         {data.services.length === 0 ? (

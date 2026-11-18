@@ -7,7 +7,9 @@ import type { User } from '../services/api/types'
  */
 export interface AuthValue {
   user: User | null
+  mustChangeCredentials: boolean
   login: (username: string, password: string) => Promise<void>
+  changeCredentials: (newUsername: string, newPassword: string) => Promise<void>
   logout: () => void
 }
 

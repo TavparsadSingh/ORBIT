@@ -7,6 +7,7 @@ import { EmptyState } from '../components/EmptyState'
 import { ErrorState } from '../components/ErrorState'
 import { LoadingState } from '../components/LoadingState'
 import { NewIncidentModal } from '../components/incident/NewIncidentModal'
+import { RegisterServiceModal } from '../components/service/RegisterServiceModal'
 import { WorkflowLegend } from '../components/WorkflowLegend'
 import { useAsyncData } from '../hooks/useAsyncData'
 import { api } from '../services/api'
@@ -78,6 +79,7 @@ async function loadDashboard(): Promise<DashboardData> {
 export default function DashboardPage() {
   const { data, error, loading, reload } = useAsyncData(loadDashboard, 'dashboard')
   const [showNewModal, setShowNewModal] = useState(false)
+  const [showRegisterModal, setShowRegisterModal] = useState(false)
 
   if (loading && !data) return <LoadingState message="Loading dashboard…" />
   if (error) return <ErrorState error={error} onRetry={reload} />
@@ -97,10 +99,21 @@ export default function DashboardPage() {
           <h1>Dashboard</h1>
           <p className="page-sub">Operational overview — services, incidents, approvals, recovery outcomes.</p>
         </div>
-        <Button variant="primary" onClick={() => setShowNewModal(true)}>
-          + New Incident / NL Intent
-        </Button>
+        <div style={{ display: 'flex', gap: '0.6rem' }}>
+          <Button variant="ghost" onClick={() => setShowRegisterModal(true)}>
+            + Register Service
+          </Button>
+          <Button variant="primary" onClick={() => setShowNewModal(true)}>
+            + New Incident / NL Intent
+          </Button>
+        </div>
       </div>
+
+      <RegisterServiceModal
+        isOpen={showRegisterModal}
+        onClose={() => setShowRegisterModal(false)}
+        onServiceCreated={reload}
+      />
 
       <NewIncidentModal
         isOpen={showNewModal}
