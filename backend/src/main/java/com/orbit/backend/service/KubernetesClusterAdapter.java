@@ -9,7 +9,13 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
@@ -48,6 +54,8 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
     static final int MIN_REPLICAS = 1;
     static final int MAX_REPLICAS = 5;
     private static final long KUBECTL_TIMEOUT_SECONDS = 8;
+    private static final int LOG_MAX_CHARS = 4000;
+    private static final String PROMETHEUS_URL = System.getenv().getOrDefault("PROMETHEUS_URL", "http://localhost:9090");
 
     /** Bounded result of one kubectl invocation. */
     public record KubectlResult(boolean success, String output) {
@@ -211,58 +219,348 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
 
         logTarget("collect_evidence", deployment, selector, namespace);
 
-        Map<String, Object> evidence = new HashMap<>();
+        return gatherEvidenceCore(serviceId, w, deployment, namespace, selector);
+    }
 
-        KubectlResult pods = runKubectl(
-                "get", "pods", "-l", selector, "-n", namespace, "-o", "json"
-        );
-        evidence.put("rawPods", pods.output());
+    /**
+     * Core evidence gathering: collects real telemetry via bounded kubectl
+     * commands (pods, events, logs, rollout history) and optional Prometheus metrics.
+     * Fails closed when cluster is unreachable (shadow state + evidenceWarnings).
+     */
+    private Map<String, Object> gatherEvidenceCore(String serviceId,
+                                                   ClusterRuntimeService.ClusterWorkload w,
+                                                   String deployment,
+                                                   String namespace,
+                                                   String selector) {
+        Map<String, Object> evidence = new LinkedHashMap<>();
+        List<String> warnings = new ArrayList<>();
 
-        Map<String, Object> pod = new LinkedHashMap<>();
-        pod.put("name", (w != null) ? w.getPodName() : deployment + "-pod");
-        pod.put("phase", (w != null) ? w.getPodPhase() : "Unknown");
-        pod.put("ready", (w != null) ? (w.getReadyReplicas() + "/" + w.getDesiredReplicas()) : "0/0");
-        pod.put("restarts", (w != null) ? w.getRestartCount() : 0);
-        pod.put("source", "adapter-shadow-state");
-        evidence.put("kubernetes", Map.of("pods", List.of(pod)));
+        // --- 1. Pods: phase, container statuses, restart counts, termination reasons ---
+        KubectlResult podsResult = queryPods(namespace, selector);
+        evidence.put("rawPods", podsResult.output());
 
-        List<Map<String, Object>> events = new ArrayList<>();
-        events.add(Map.of(
-                "time", DateTimeFormatter.ISO_INSTANT.format(Instant.now()),
-                "type", pods.success() ? "Normal" : "Warning",
-                "reason", pods.success() ? "EvidenceCollected" : "ClusterUnavailable",
-                "message", pods.success()
-                        ? "Collected live pod inventory from namespace " + namespace
-                        : "kubectl unavailable or failed: " + truncate(pods.output())
-        ));
+        List<Map<String, Object>> podList = parsePods(podsResult, w, deployment, warnings);
+
+        evidence.put("kubernetes", Map.of("pods", podList));
+
+        // --- 2. Events: filtered to target workload/pods ---
+        List<Map<String, Object>> events = collectEvents(namespace, deployment, warnings);
         evidence.put("events", events);
 
-        List<Map<String, Object>> logs = new ArrayList<>();
-        logs.add(Map.of(
-                "time", DateTimeFormatter.ISO_INSTANT.format(Instant.now()),
-                "level", pods.success() ? "INFO" : "WARN",
-                "message", pods.success()
-                        ? "Live pod JSON attached under rawPods (namespace " + namespace + ")"
-                        : "Logs unavailable without a reachable cluster context"
-        ));
+        // --- 3. Logs: current and --previous when restartCount > 0 ---
+        List<Map<String, Object>> logs = collectLogs(namespace, selector, podList, podsResult.success(), warnings);
         evidence.put("logs", logs);
 
+        // --- 4. Rollout history ---
+        List<Map<String, Object>> rolloutHistory = collectRolloutHistory(namespace, deployment, warnings);
+        evidence.put("rolloutHistory", rolloutHistory);
+
+        // --- 5. Prometheus metrics (optional, graceful degradation) ---
+        List<Map<String, Object>> metrics = collectPrometheusMetrics(deployment, warnings);
+        evidence.put("metrics", Map.of("summary", metrics));
+
+        // --- 6. Evidence warnings if any source unavailable ---
+        if (!warnings.isEmpty()) {
+            evidence.put("evidenceWarnings", warnings);
+        }
+
+        // --- 7. Adapter metadata ---
         Map<String, Object> adapter = new LinkedHashMap<>();
         adapter.put("namespace", namespace);
         adapter.put("deployment", deployment);
         adapter.put("podSelector", selector);
-        adapter.put("clusterReachable", pods.success());
+        adapter.put("clusterReachable", podsResult.success());
         adapter.put("runtime", "KubernetesClusterAdapter");
+        adapter.put("prometheusUrl", PROMETHEUS_URL);
         evidence.put("adapter", adapter);
 
+        // --- 8. Deployment summary ---
+        int desiredReplicas = (w != null) ? w.getDesiredReplicas() : 0;
+        int readyReplicas = (w != null) ? w.getReadyReplicas() : 0;
         evidence.put("deployment", Map.of(
                 "name", deployment,
                 "namespace", namespace,
-                "replicas", (w != null) ? w.getDesiredReplicas() : 0,
-                "availableReplicas", (w != null) ? w.getReadyReplicas() : 0
+                "replicas", desiredReplicas,
+                "availableReplicas", readyReplicas
         ));
 
         return evidence;
+    }
+
+    /** kubectl get pods -l <selector> -n <ns> -o json */
+    private KubectlResult queryPods(String namespace, String selector) {
+        return runKubectl("get", "pods", "-l", selector, "-n", namespace, "-o", "json");
+    }
+
+    /** Parse kubectl pods JSON into List<Map>, with shadow-state fallback. */
+    private List<Map<String, Object>> parsePods(KubectlResult podsResult,
+                                                ClusterRuntimeService.ClusterWorkload w,
+                                                String deployment,
+                                                List<String> warnings) {
+        List<Map<String, Object>> podList = new ArrayList<>();
+        if (podsResult.success()) {
+            try {
+                JsonNode podsRoot = objectMapper.readTree(podsResult.output());
+                for (JsonNode item : podsRoot.path("items")) {
+                    Map<String, Object> pod = new LinkedHashMap<>();
+                    pod.put("name", item.path("metadata").path("name").asText(""));
+                    pod.put("phase", item.path("status").path("phase").asText("Unknown"));
+                    pod.put("startTime", item.path("status").path("startTime").asText(""));
+                    pod.put("restarts", 0);
+
+                    // Container statuses
+                    List<Map<String, Object>> containers = new ArrayList<>();
+                    int totalRestarts = 0;
+                    for (JsonNode cs : item.path("status").path("containerStatuses")) {
+                        Map<String, Object> c = new LinkedHashMap<>();
+                        c.put("name", cs.path("name").asText(""));
+                        c.put("ready", cs.path("ready").asBoolean(false));
+                        c.put("restartCount", cs.path("restartCount").asInt(0));
+                        totalRestarts += cs.path("restartCount").asInt(0);
+
+                        JsonNode state = cs.path("state");
+                        if (state.path("waiting").isObject()) {
+                            c.put("state", "waiting");
+                            c.put("reason", state.path("waiting").path("reason").asText(""));
+                        } else if (state.path("running").isObject()) {
+                            c.put("state", "running");
+                            c.put("startedAt", state.path("running").path("startedAt").asText(""));
+                        } else if (state.path("terminated").isObject()) {
+                            c.put("state", "terminated");
+                            c.put("reason", state.path("terminated").path("reason").asText(""));
+                            c.put("exitCode", state.path("terminated").path("exitCode").asInt(0));
+                            c.put("finishedAt", state.path("terminated").path("finishedAt").asText(""));
+                        }
+                        containers.add(c);
+                    }
+                    pod.put("containers", containers);
+                    pod.put("restarts", totalRestarts);
+
+                    // Pod conditions (Ready, ContainersReady, etc.)
+                    List<Map<String, Object>> conditions = new ArrayList<>();
+                    for (JsonNode cond : item.path("status").path("conditions")) {
+                        conditions.add(Map.of(
+                                "type", cond.path("type").asText(""),
+                                "status", cond.path("status").asText(""),
+                                "reason", cond.path("reason").asText(""),
+                                "message", cond.path("message").asText("")
+                        ));
+                    }
+                    pod.put("conditions", conditions);
+
+                    podList.add(pod);
+                }
+            } catch (Exception e) {
+                log.warn("[K8s-Adapter] Failed to parse pod JSON: {}", e.getMessage());
+                warnings.add("Failed to parse pod JSON: " + e.getMessage());
+            }
+        } else {
+            // Fallback to shadow state when cluster unreachable
+            Map<String, Object> pod = new LinkedHashMap<>();
+            pod.put("name", (w != null) ? w.getPodName() : deployment + "-pod");
+            pod.put("phase", (w != null) ? w.getPodPhase() : "Unknown");
+            pod.put("restarts", (w != null) ? w.getRestartCount() : 0);
+            pod.put("source", "adapter-shadow-state");
+            podList.add(pod);
+            warnings.add("Cluster unreachable; using shadow state for pods");
+        }
+        return podList;
+    }
+
+    /** kubectl get events -n <ns> --sort-by=.lastTimestamp -o json, filtered to target workload */
+    private List<Map<String, Object>> collectEvents(String namespace, String deployment, List<String> warnings) {
+        KubectlResult eventsResult = runKubectl(
+                "get", "events", "-n", namespace, "--sort-by=.lastTimestamp", "-o", "json"
+        );
+        List<Map<String, Object>> events = new ArrayList<>();
+        if (eventsResult.success()) {
+            try {
+                JsonNode eventsRoot = objectMapper.readTree(eventsResult.output());
+                for (JsonNode item : eventsRoot.path("items")) {
+                    JsonNode involved = item.path("involvedObject");
+                    String involvedKind = involved.path("kind").asText("");
+                    String involvedName = involved.path("name").asText("");
+                    // Filter: only events related to our deployment or its pods
+                    boolean relevant = "Deployment".equals(involvedKind) && deployment.equals(involvedName)
+                            || "Pod".equals(involvedKind) && involvedName.startsWith(deployment + "-");
+                    if (relevant || "Deployment".equals(involvedKind) || "Pod".equals(involvedKind)) {
+                        events.add(Map.of(
+                                "time", item.path("lastTimestamp").asText(item.path("eventTime").asText("")),
+                                "type", item.path("type").asText(""),
+                                "reason", item.path("reason").asText(""),
+                                "message", item.path("message").asText(""),
+                                "involvedKind", involvedKind,
+                                "involvedName", involvedName
+                        ));
+                    }
+                }
+                // Limit to last 20 events
+                if (events.size() > 20) {
+                    events = events.subList(events.size() - 20, events.size());
+                }
+            } catch (Exception e) {
+                log.warn("[K8s-Adapter] Failed to parse events JSON: {}", e.getMessage());
+                warnings.add("Failed to parse events JSON: " + e.getMessage());
+            }
+        } else {
+            warnings.add("Cluster unreachable; events unavailable");
+        }
+        return events;
+    }
+
+    /** Collect current logs + --previous logs when restartCount > 0. Logs use label selector. */
+    private List<Map<String, Object>> collectLogs(String namespace, String selector,
+                                                  List<Map<String, Object>> podList,
+                                                  boolean clusterReachable,
+                                                  List<String> warnings) {
+        List<Map<String, Object>> logs = new ArrayList<>();
+        if (!clusterReachable) {
+            logs.add(Map.of(
+                    "time", DateTimeFormatter.ISO_INSTANT.format(Instant.now()),
+                    "pod", "",
+                    "previous", false,
+                    "level", "WARN",
+                    "message", "Logs unavailable without a reachable cluster context"
+            ));
+            warnings.add("Cluster unreachable; logs unavailable");
+            return logs;
+        }
+
+        // Count pods with restartCount > 0 to decide --previous
+        int podRestartTotal = 0;
+        for (Map<String, Object> pod : podList) {
+            podRestartTotal += (int) pod.getOrDefault("restarts", 0);
+        }
+
+        // Issue current logs via label selector
+        KubectlResult logsResult = runKubectl(
+                "logs", "-n", namespace, "-l", selector, "--tail=40"
+        );
+        String logOutput = truncate(logsResult.success() ? logsResult.output() : "Logs unavailable: " + logsResult.output());
+        logs.add(Map.of(
+                "time", DateTimeFormatter.ISO_INSTANT.format(Instant.now()),
+                "pod", "",
+                "previous", false,
+                "level", logsResult.success() ? "INFO" : "WARN",
+                "message", logOutput
+        ));
+
+        // Issue --previous logs if total restarts > 0
+        if (podRestartTotal > 0) {
+            KubectlResult prevLogsResult = runKubectl(
+                    "logs", "-n", namespace, "-l", selector, "--previous", "--tail=40"
+            );
+            String prevLogOutput = truncate(prevLogsResult.success() ? prevLogsResult.output() : "Previous logs unavailable: " + prevLogsResult.output());
+            logs.add(Map.of(
+                    "time", DateTimeFormatter.ISO_INSTANT.format(Instant.now()),
+                    "pod", "",
+                    "previous", true,
+                    "level", prevLogsResult.success() ? "INFO" : "WARN",
+                    "message", prevLogOutput
+            ));
+        }
+
+        return logs;
+    }
+
+    /** kubectl rollout history deployment/<workload> -n <ns> */
+    private List<Map<String, Object>> collectRolloutHistory(String namespace, String deployment, List<String> warnings) {
+        KubectlResult rolloutResult = runKubectl(
+                "rollout", "history", "deployment/" + deployment, "-n", namespace
+        );
+        List<Map<String, Object>> rolloutHistory = new ArrayList<>();
+        if (rolloutResult.success()) {
+            String output = rolloutResult.output();
+            // Parse rollout history output (text format)
+            for (String line : output.lines().toList()) {
+                if (line.trim().startsWith("REVISION") || line.trim().isEmpty()) continue;
+                String[] parts = line.trim().split("\\s+");
+                if (parts.length >= 1) {
+                    try {
+                        int rev = Integer.parseInt(parts[0]);
+                        String changeCause = parts.length > 1 ? String.join(" ", java.util.Arrays.copyOfRange(parts, 1, parts.length)) : "";
+                        rolloutHistory.add(Map.of(
+                                "revision", rev,
+                                "changeCause", changeCause
+                        ));
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+        } else {
+            warnings.add("Rollout history unavailable: " + truncate(rolloutResult.output()));
+        }
+        return rolloutHistory;
+    }
+
+    /** Optional Prometheus HTTP queries for the workload. Gracefully degrades if unreachable. */
+    private List<Map<String, Object>> collectPrometheusMetrics(String deployment, List<String> warnings) {
+        List<Map<String, Object>> metrics = new ArrayList<>();
+        try {
+            String promUrl = PROMETHEUS_URL + "/api/v1/query";
+            String[] queries = {
+                    "process_resident_memory_bytes{service=\"" + deployment + "\"}",
+                    "http_request_errors_total{service=\"" + deployment + "\"}",
+                    "service_health_status{service=\"" + deployment + "\"}"
+            };
+            String[] metricNames = {"process_resident_memory_bytes", "http_request_errors_total", "service_health_status"};
+
+            for (int i = 0; i < queries.length; i++) {
+                String query = queries[i];
+                String encodedQuery = java.net.URLEncoder.encode(query, "UTF-8");
+                String fullUrl = promUrl + "?query=" + encodedQuery + "&time=" + System.currentTimeMillis();
+
+                // Use Java HTTP directly (not kubectl curl)
+                URL url = new URL(fullUrl);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                int responseCode = conn.getResponseCode();
+                StringBuilder response = new StringBuilder();
+                try (BufferedReader in = new BufferedReader(
+                        new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String inputLine;
+                    while ((inputLine = in.readLine()) != null) {
+                        response.append(inputLine);
+                    }
+                } catch (IOException e) {
+                    // Try error stream
+                    try (BufferedReader in = new BufferedReader(
+                            new InputStreamReader(conn.getErrorStream(), StandardCharsets.UTF_8))) {
+                        String inputLine;
+                        while ((inputLine = in.readLine()) != null) {
+                            response.append(inputLine);
+                        }
+                    } catch (IOException ignored) {}
+                }
+                conn.disconnect();
+
+                if (responseCode == HttpURLConnection.HTTP_OK) {
+                    try {
+                        JsonNode promRoot = objectMapper.readTree(response.toString());
+                        if ("success".equals(promRoot.path("status").asText())) {
+                            JsonNode data = promRoot.path("data").path("result");
+                            for (JsonNode res : data) {
+                                double value = 0;
+                                if (res.path("value").isArray() && res.path("value").size() > 1) {
+                                    value = res.path("value").get(1).asDouble(0);
+                                }
+                                metrics.add(Map.of(
+                                        "name", metricNames[i],
+                                        "value", value,
+                                        "labels", res.path("metric").toString()
+                                ));
+                            }
+                        }
+                    } catch (Exception e) {
+                        log.debug("[K8s-Adapter] Prometheus query parse failed: {}", e.getMessage());
+                    }
+                }
+            }
+        } catch (Exception e) {
+            warnings.add("Prometheus unavailable: " + e.getMessage());
+        }
+        return metrics;
     }
 
     @Override
@@ -273,6 +571,7 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
     /**
      * 3-valued post-action verification from live cluster evidence. If the cluster cannot
      * be read the result is INCONCLUSIVE (fail closed) rather than a fabricated SUCCESS.
+     * Also checks pod container ready == true across matching pods (without pods/exec).
      */
     @Override
     public Map<String, Object> verifyAction(String serviceId, String verifyMode) {
@@ -299,6 +598,7 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
             String ns = namespace(w);
             logTarget("verify_action", deployment, selector, ns);
 
+            // 1. Check deployment generation and replica counts
             KubectlResult live = runKubectl(
                     "get", "deployment", deployment, "-n", ns, "-o", "json"
             );
@@ -324,11 +624,21 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
                         && observation.updatedReplicas() >= expected;
 
                 if (fullyAvailable) {
-                    status = "SUCCESS";
-                    checks.put("kubernetesHealth", "HEALTHY");
-                    checks.put("deploymentState", "AVAILABLE");
-                    checks.put("applicationHealth", "HEALTHY");
-                    checks.put("relevantMetrics", "STABLE");
+                    // 2. Additional check: pod container ready == true
+                    boolean podsReady = checkPodReadiness(ns, selector);
+                    if (podsReady) {
+                        status = "SUCCESS";
+                        checks.put("kubernetesHealth", "HEALTHY");
+                        checks.put("deploymentState", "AVAILABLE");
+                        checks.put("applicationHealth", "HEALTHY");
+                        checks.put("relevantMetrics", "STABLE");
+                    } else {
+                        status = "INCONCLUSIVE";
+                        checks.put("kubernetesHealth", "DEGRADED");
+                        checks.put("deploymentState", "PODS_NOT_READY");
+                        checks.put("applicationHealth", "UNKNOWN");
+                        checks.put("relevantMetrics", "ELEVATED");
+                    }
                 } else if (observation.availableReplicas() >= 1) {
                     status = "INCONCLUSIVE";
                     checks.put("kubernetesHealth", "DEGRADED");
@@ -350,6 +660,48 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
         result.put("status", status);
         result.put("checks", checks);
         return result;
+    }
+
+    /**
+     * Checks pod container ready == true across matching pods via kubectl get pods -o json.
+     * Does NOT use pods/exec (preserves least-privilege RBAC SEC-07).
+     */
+    private boolean checkPodReadiness(String namespace, String selector) {
+        KubectlResult podsResult = runKubectl(
+                "get", "pods", "-l", selector, "-n", namespace, "-o", "json"
+        );
+        if (!podsResult.success()) {
+            return false;
+        }
+        try {
+            JsonNode podsRoot = objectMapper.readTree(podsResult.output());
+            for (JsonNode item : podsRoot.path("items")) {
+                // Check pod conditions for Ready status
+                JsonNode conditions = item.path("status").path("conditions");
+                boolean podReady = false;
+                for (JsonNode cond : conditions) {
+                    if ("Ready".equals(cond.path("type").asText()) &&
+                            "True".equals(cond.path("status").asText())) {
+                        podReady = true;
+                        break;
+                    }
+                }
+                if (!podReady) {
+                    return false;
+                }
+                // Also check that all containers are ready
+                JsonNode containerStatuses = item.path("status").path("containerStatuses");
+                for (JsonNode cs : containerStatuses) {
+                    if (!cs.path("ready").asBoolean(false)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            log.warn("[K8s-Adapter] Failed to parse pod readiness: {}", e.getMessage());
+            return false;
+        }
     }
 
     /**
@@ -460,6 +812,6 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
             return "";
         }
         String singleLine = value.replace('\n', ' ').trim();
-        return singleLine.length() > 300 ? singleLine.substring(0, 300) + "â€¦" : singleLine;
+        return singleLine.length() > 300 ? singleLine.substring(0, 300) + "…" : singleLine;
     }
 }

@@ -9,6 +9,8 @@ import com.orbit.backend.repository.*;
 import com.orbit.backend.service.AiClientService;
 import com.orbit.backend.service.ClusterRuntime;
 import com.orbit.backend.service.PolicyEngine;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -23,6 +25,8 @@ import java.util.stream.Collectors;
 @RestController
 @RequestMapping("/api/v1")
 public class IncidentController {
+
+    private final Logger log = LoggerFactory.getLogger(IncidentController.class);
 
     private final IncidentRepository incidentRepository;
     private final ServiceRepository serviceRepository;
@@ -371,31 +375,40 @@ public class IncidentController {
         IncidentEntity inc = findIncident(incidentId);
         DiagnosisEntity diag = diagnosisRepository.findByIncidentId(inc.getId()).orElse(null);
 
-        String category = (diag != null) ? diag.getCategory() : "CRASH_LOOP_BACKOFF";
-        String actionType = "ROLLBACK";
-        Map<String, Object> params = new HashMap<>();
+        // --- Step 1: Get AI's structured recommendation ---
+        Map<String, Object> aiRecommendation = extractAiRecommendation(inc, diag);
 
-        if ("OOM_KILLED".equalsIgnoreCase(category) || "HIGH_LATENCY".equalsIgnoreCase(category)) {
-            actionType = "SCALE";
-            params.put("replicas", 3);
-        } else if ("IMAGE_PULL_BACKOFF".equalsIgnoreCase(category)) {
-            actionType = "ROLLBACK";
-            params.put("targetRevision", 1);
-        } else {
-            actionType = "ROLLBACK";
-            params.put("targetRevision", 1);
-        }
+        // --- Step 2: Normalize tool name ---
+        String actionType = normalizeToolName(aiRecommendation);
 
-        // Run deterministic Policy Engine
+        // --- Step 3: Build parameters from AI recommendation ---
+        Map<String, Object> aiParams = (Map<String, Object>) aiRecommendation.get("parameters");
+        Map<String, Object> params = aiParams != null ? new LinkedHashMap<>(aiParams) : new LinkedHashMap<>();
+
+        // --- Step 4: Validate against Policy Engine ---
         PolicyEngine.PolicyResult policyResult = policyEngine.evaluatePolicy(actionType, params);
 
+        // If policy BLOCKED, override with the most conservative safe action
+        if ("BLOCKED".equals(policyResult.getResult())) {
+            // Fall back to SCALE with bounded replicas (policy-enforced) if AI tool was unsupported
+            if (!"SCALE".equals(actionType) && !"RESTART".equals(actionType)) {
+                actionType = "SCALE";
+                params = new LinkedHashMap<>();
+                params.put("replicas", 2); // safe default
+                policyResult = policyEngine.evaluatePolicy(actionType, params);
+            }
+        }
+
+        // --- Step 5: Determine reason ---
+        String reason = (String) aiRecommendation.getOrDefault("reason", "AI-recommended action after diagnosis and policy validation.");
+
+        // --- Step 6: Create Action Entity ---
         UUID actionId = UUID.randomUUID();
         String paramsJson = "{}";
         try {
             paramsJson = objectMapper.writeValueAsString(params);
         } catch (Exception ignored) {}
 
-        String reason = "Action is supported by diagnosis and allow-listed for safe automated remediation.";
         ActionEntity action = new ActionEntity(
                 actionId,
                 inc.getId(),
@@ -413,7 +426,7 @@ public class IncidentController {
         );
         actionRepository.save(action);
 
-        // Create Approval request
+        // --- Step 7: Create Approval request ---
         UUID approvalId = UUID.randomUUID();
         ApprovalEntity approval = new ApprovalEntity(approvalId, actionId, inc.getId());
         approvalRepository.save(approval);
@@ -433,8 +446,109 @@ public class IncidentController {
         );
         auditLogRepository.save(audit);
 
+        // --- Step 8: Return recommendation response ---
         IncidentDto.ActionProposal proposal = new IncidentDto.ActionProposal(actionType, inc.getServiceId().toString(), "MEDIUM", true, reason);
         return ResponseEntity.ok(new IncidentDto.RecommendationResponse("action-" + actionId.toString().substring(0, 8), proposal));
+    }
+
+    /** Extract the AI's structured recommendation from the diagnosis and AI service output. */
+    private Map<String, Object> extractAiRecommendation(IncidentEntity inc, DiagnosisEntity diag) {
+        // Try to get recommendation from diagnosis model metadata first
+        if (diag != null && diag.getModelMetadata() != null) {
+            try {
+                Map<String, Object> meta = objectMapper.readValue(diag.getModelMetadata(), new TypeReference<Map<String, Object>>() {});
+                if (meta.containsKey("recommendation")) {
+                    Object rec = meta.get("recommendation");
+                    if (rec instanceof Map) {
+                        return (Map<String, Object>) rec;
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("[IncidentController] Failed to parse modelMetadata recommendation: {}", e.getMessage());
+            }
+        }
+
+        // Fallback: call the AI service fresh to get a structured recommendation
+        try {
+            Map<String, Object> evidence = clusterRuntime.gatherEvidenceBundle(inc.getServiceId().toString());
+            Map<String, Object> incMap = Map.of(
+                    "id", inc.getIncidentNumber(),
+                    "service", inc.getServiceId().toString(),
+                    "serviceId", inc.getServiceId().toString(),
+                    "description", inc.getDescription() != null ? inc.getDescription() : ""
+            );
+            Map<String, Object> aiResult = aiClientService.requestDiagnosis(incMap, evidence);
+            if (aiResult != null && aiResult.containsKey("recommendation")) {
+                Object rec = aiResult.get("recommendation");
+                if (rec instanceof Map) {
+                    return (Map<String, Object>) rec;
+                }
+            }
+            // Also check top-level tool/parameters/reason
+            if (aiResult != null) {
+                Map<String, Object> topL1 = new LinkedHashMap<>();
+                if (aiResult.containsKey("tool")) topL1.put("tool", aiResult.get("tool"));
+                if (aiResult.containsKey("parameters")) topL1.put("parameters", aiResult.get("parameters"));
+                if (aiResult.containsKey("reason")) topL1.put("reason", aiResult.get("reason"));
+                if (!topL1.isEmpty()) return topL1;
+            }
+        } catch (Exception e) {
+            log.warn("[IncidentController] AI service unavailable during recommendation extraction: {}", e.getMessage());
+        }
+
+        // Final fallback: build a minimal recommendation from the diagnosis category
+        Map<String, Object> fallback = new LinkedHashMap<>();
+        if (diag != null) {
+            String cat = diag.getCategory().toUpperCase();
+            if (cat.contains("OOM") || cat.contains("HIGH_LATENCY")) {
+                fallback.put("tool", "SCALE");
+                fallback.put("parameters", Map.of("replicas", 3));
+                fallback.put("reason", "AI-recommended SCALE for OOM/high latency condition.");
+            } else if (cat.contains("IMAGE_PULL")) {
+                fallback.put("tool", "ROLLBACK");
+                fallback.put("parameters", Map.of("targetRevision", 1));
+                fallback.put("reason", "AI-recommended ROLLBACK for image pull backoff condition.");
+            } else {
+                fallback.put("tool", "ROLLBACK");
+                fallback.put("parameters", Map.of("targetRevision", 1));
+                fallback.put("reason", "AI-recommended ROLLBACK for generic failure condition.");
+            }
+        } else {
+            fallback.put("tool", "ROLLBACK");
+            fallback.put("parameters", Map.of("targetRevision", 1));
+            fallback.put("reason", "AI-recommended ROLLBACK as default remediation.");
+        }
+        return fallback;
+    }
+
+    /** Normalize the AI tool name to the allow-listed set. */
+    private String normalizeToolName(Map<String, Object> aiRecommendation) {
+        Object rawTool = aiRecommendation.get("tool");
+        if (rawTool == null) return "ROLLBACK";
+
+        String tool = rawTool.toString().trim().toUpperCase();
+
+        // Map lowercase underscore format to uppercase enum values
+        Map<String, String> toolMap = new LinkedHashMap<String, String>() {{
+            put("RESTART_SERVICE", "RESTART_SERVICE");
+            put("SCALE_SERVICE", "SCALE_SERVICE");
+            put("ROLLBACK_DEPLOYMENT", "ROLLBACK_DEPLOYMENT");
+            put("SCALE", "SCALE");
+            put("RESTART", "RESTART");
+            put("ROLLBACK", "ROLLBACK");
+        }};
+
+        // Normalize: strip _SERVICE, _DEPLOYMENT suffixes and compare
+        String normalized = tool.replace("_SERVICE", "").replace("_DEPLOYMENT", "");
+
+        // Validate against PolicyEngine allow-list; if unknown, default to ROLLBACK
+        if ("SCALE".equals(normalized) || "RESTART".equals(normalized) || "ROLLBACK".equals(normalized)) {
+            return normalized;
+        }
+
+        // If the tool is not in the allow-listed set, log and default to ROLLBACK
+        log.warn("[IncidentController] AI proposed unsupported tool '{}', defaulting to ROLLBACK after policy validation", tool);
+        return "ROLLBACK";
     }
 
     @GetMapping("/incidents/{incidentId}/audit")

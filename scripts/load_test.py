@@ -11,17 +11,24 @@ occur under load, automatically calls POST /api/v1/incidents on ORBIT
 telemetry so the ORBIT live dashboard immediately displays a newly detected
 incident for the operator to diagnose, approve, scale up, and verify.
 
-Zero dependency: uses only stdlib urllib.request + concurrent.futures.
+Authentication:
+- --orbit-url: ORBIT control plane base URL (default: http://localhost:8080)
+- --username: ORBIT operator username (default: operator)
+- --password: ORBIT operator password (default: orbit)
+
+Zero dependency: uses only stdlib urllib.request + concurrent.futures + http.cookiejar.
 """
 
 import argparse
 import concurrent.futures
+import http.cookiejar
 import json
 import statistics
 import sys
 import time
-import urllib.request
 import urllib.error
+import urllib.parse
+import urllib.request
 
 
 # --- Helpers ---
@@ -55,10 +62,63 @@ def p95(latencies):
     return sorted_lat[idx]
 
 
+def authenticate_orbit(base_url, username, password):
+    """
+    Authenticate to ORBIT control plane via POST /api/v1/auth/login.
+    Returns an opener with CookieJar that holds the ORBIT_TOKEN cookie.
+    """
+    login_url = f"{base_url}/api/v1/auth/login"
+    login_data = urllib.parse.urlencode({"username": username, "password": password}).encode("utf-8")
+
+    # Create opener with CookieJar to capture the ORBIT_TOKEN cookie
+    cookie_jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookie_jar))
+
+    req = urllib.request.Request(
+        login_url,
+        data=login_data,
+        method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+
+    try:
+        with opener.open(req, timeout=10) as resp:
+            if resp.status == 200:
+                return opener, cookie_jar
+            else:
+                raise RuntimeError(f"Login failed with HTTP {resp.status}: {resp.read().decode('utf-8')}")
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Login failed with HTTP {e.code}: {e.read().decode('utf-8')}")
+    except Exception as e:
+        raise RuntimeError(f"Login failed: {e}")
+
+
+def post_incident_authenticated(opener, base_url, incident_data):
+    """
+    Post incident using authenticated opener (which carries the ORBIT_TOKEN cookie).
+    """
+    req_data = json.dumps(incident_data).encode("utf-8")
+    req = urllib.request.Request(
+        f"{base_url}/api/v1/incidents",
+        data=req_data,
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+
+    try:
+        with opener.open(req, timeout=10) as resp:
+            response_body = resp.read().decode("utf-8")
+            return response_body
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Failed to post incident (HTTP {e.code}): {e.read().decode('utf-8')}")
+    except Exception as e:
+        raise RuntimeError(f"Failed to post incident: {e}")
+
+
 # --- Main ---
 
 def run_test(target_url, total_requests, concurrency, trigger_orbit_incident,
-             orbit_base_url):
+             orbit_base_url, username, password):
     """Run load test and report results. Returns (success_count, error_count, latencies)."""
     latencies = []
     successes = 0
@@ -74,7 +134,6 @@ def run_test(target_url, total_requests, concurrency, trigger_orbit_incident,
 
     # Process in batches respecting concurrency
     semaphore = concurrent.futures.Semaphore(concurrency)
-    barrier = concurrent.futures.Barrier(concurrency + 1)
 
     def worker():
         with semaphore:
@@ -121,31 +180,19 @@ def run_test(target_url, total_requests, concurrency, trigger_orbit_incident,
     print(f"Connect errs: {connect_errors}")
     print()
 
-    # Auto-incident trigger
+    # Auto-incident trigger with authentication
     if trigger_orbit_incident and server_errors > 0:
-        print("=== Triggering ORBIT incident... ===")
+        print("=== Triggering ORBIT incident (authenticated)... ===")
         incident_data = {
-            "service": target_url,
-            "error_rate_percent": round(error_pct, 2),
-            "p95_latency_ms": round(p95_latency_ms, 2),
-            "total_requests": total_requests,
-            "server_error_count": server_errors,
-            "message": f"Live load test detected {server_errors} 5xx errors ({error_pct:.1f}%) under {total_requests} requests to {target_url}",
+            "serviceId": "svc-orders",  # Default service ID for demo
+            "source": "LOAD_TEST",
+            "description": f"Live load test detected {server_errors} 5xx errors ({error_pct:.1f}%) under {total_requests} requests to {target_url}",
         }
 
         try:
-            req_data = json.dumps(incident_data).encode("utf-8")
-            req = urllib.request.Request(
-                f"{orbit_base_url}/api/v1/incidents",
-                data=req_data,
-                method="POST",
-                headers={"Content-Type": "application/json"},
-            )
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                response_body = resp.read().decode("utf-8")
-                print(f"Incident posted successfully: {response_body}")
-        except urllib.error.HTTPError as e:
-            print(f"Failed to post incident (HTTP {e.code}): {e.read().decode('utf-8')}")
+            opener, _ = authenticate_orbit(orbit_base_url, username, password)
+            response_body = post_incident_authenticated(opener, orbit_base_url, incident_data)
+            print(f"Incident posted successfully: {response_body}")
         except Exception as e:
             print(f"Failed to post incident: {e}")
 
@@ -179,10 +226,20 @@ def main():
         help="Auto-post incident to ORBIT when 5xx errors or latency spikes occur",
     )
     parser.add_argument(
-        "--orbit-base",
+        "--orbit-url",
         default="http://localhost:8080",
         help="ORBIT control plane base URL (default: http://localhost:8080)",
-   )
+    )
+    parser.add_argument(
+        "--username",
+        default="operator",
+        help="ORBIT operator username (default: operator)",
+    )
+    parser.add_argument(
+        "--password",
+        default="orbit",
+        help="ORBIT operator password (default: orbit)",
+    )
 
     args = parser.parse_args()
 
@@ -200,7 +257,9 @@ def main():
         total_requests=args.requests,
         concurrency=args.concurrency,
         trigger_orbit_incident=args.trigger_orbit_incident,
-        orbit_base_url=args.orbit_base,
+        orbit_base_url=args.orbit_url,
+        username=args.username,
+        password=args.password,
     )
 
 

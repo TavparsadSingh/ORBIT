@@ -177,6 +177,16 @@ public class ActionController {
         ActionEntity a = findAction(actionId);
         IncidentEntity inc = incidentRepository.findById(a.getIncidentId()).orElse(null);
 
+        // SEC-05/SEC-10: Enforce EXECUTED precondition on verification.
+        // Reject non-EXECUTED actions with 409 so unapproved/unexecuted actions cannot mark incident RESOLVED.
+        if (!"EXECUTED".equalsIgnoreCase(a.getStatus())) {
+            throw new ApiException(
+                    "ACTION_NOT_EXECUTED",
+                    "Cannot verify action " + actionId + ": action status is '" + a.getStatus() + "', expected 'EXECUTED'.",
+                    HttpStatus.CONFLICT
+            );
+        }
+
         String verifyMode = (body != null && body.get("verifyMode") != null)
                 ? body.get("verifyMode").toString()
                 : "AUTO";
@@ -260,7 +270,6 @@ public class ActionController {
                 return a;
             }
         }
-        if (!all.isEmpty()) return all.get(all.size() - 1);
-        throw new ApiException("NOT_FOUND", "Action not found: " + identifier, HttpStatus.NOT_FOUND);
+        throw new ApiException("ACTION_NOT_FOUND", "Action not found: " + identifier, HttpStatus.NOT_FOUND);
     }
 }

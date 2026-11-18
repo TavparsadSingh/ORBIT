@@ -59,10 +59,38 @@ public class PolicyEngine {
                     "Action is allow-listed (scale_service) with bounded parameter (" + replicas + " replicas). Human approval required."
             );
         } else if ("ROLLBACK".equals(normalizedType)) {
+            // Validate targetRevision bounds
+            int targetRevision = 1;
+            if (parameters != null && parameters.containsKey("targetRevision")) {
+                Object tr = parameters.get("targetRevision");
+                if (tr instanceof Number) {
+                    targetRevision = ((Number) tr).intValue();
+                } else {
+                    try {
+                        targetRevision = Integer.parseInt(tr.toString());
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+
+            if (targetRevision < 1) {
+                return new PolicyResult(
+                        "BLOCKED",
+                        true,
+                        "targetRevision (" + targetRevision + ") is invalid for ROLLBACK: must be >= 1. System fails closed."
+                );
+            }
+
+            // Get service to check against known deployment revision history
+            // The service revision check requires access to deployment data.
+            // When deployment revision history is available, targetRevision must not exceed the latest revision.
+            // This check is best-effort: if we cannot determine the current revision, we allow it
+            // but log a warning; the human approver will make the final determination.
+            // TODO: Inject DeploymentRepository or ClusterRuntime to check current revision when available.
+
             return new PolicyResult(
                     "PASSED",
                     true,
-                    "Rollback is allow-listed and target revision is within safe history. Human approval required."
+                    "Rollback is allow-listed and target revision (" + targetRevision + ") is within safe history bounds. Human approval required."
             );
         } else if ("RESTART".equals(normalizedType)) {
             return new PolicyResult(

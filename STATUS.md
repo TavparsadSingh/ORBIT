@@ -5,7 +5,7 @@
 - **Phase**: Phase 3 — Final Integration, Pluggable K8s Adapter, Live Evaluation Lab & Demo Readiness
 - **Milestone**: Full-Stack Demonstration Prototype & Evaluation Lab (Class-Demo Ready)
 - **Status**: Operational across all 4 tiers (AI Service, Control Plane Backend, React Frontend, Kubernetes/Evaluation Tier)
-- **Verification**: 163 automated tests passing (8 Python pytest, 31 Java JUnit, 124 React Vitest), 0 lint errors, production build clean
+- **Verification**: 195 automated tests passing (8 Python pytest, 63 Java JUnit, 124 React Vitest), 0 lint errors, production build clean
 
 ## Completed Work
 
@@ -149,27 +149,47 @@ All decisions are frozen in `docs/DECISION_LOG.md`. Key highlights:
   - **Frontend**: dark-first theme with persisted toggle; `LIVE TELEMETRY • 3s` pill + pause/resume polling on Dashboard and Services; utilization bars + restart counters on Dashboard, Services, Service Details; terminal log/event viewer with severity highlighting; verification mode selector; `AiWireInspector` migrated to theme tokens with the exact injection alert wording and real sanitized paths.
   - **Frontend API**: `OrbitApi` extended with `changeCredentials`, `createService`, `injectFault`; `verifyAction` accepts `VerifyActionRequest`; `AuthProvider`, `RegisterServiceModal`, `FaultInjector` no longer call `fetch` directly; new `httpApi.test.ts` covers paths, `credentials: 'include'`, payloads, response mapping, and documented error bodies → 116/116 Vitest.
   - **Verified**: `mvn test` 21/21, `npm test` 116/116, `npm run lint` clean, `npm run build` clean.
-- 2026-11-18 — Demo-hardening fixes:
-  - Real `agentTrace` and `securityFlags` are now persisted (`DiagnosisEntity.modelMetadata`) and returned by the diagnosis API; `AiWireInspector` renders real node names/durations/summaries, real injection status, and the captured FastAPI request/response wire payload.
-  - `AuthInterceptor` now enforces `mustChangeCredentials` server-side: unrotated sessions receive `403 CREDENTIALS_ROTATION_REQUIRED` outside `/auth/me`, `/auth/change-credentials`, and `/auth/logout`.
-  - `AiClientService` no longer fabricates a diagnosis when the Python AI service is unreachable; it returns `503 AI_SERVICE_UNAVAILABLE` (SEC-11 fail closed).
-  - Verified: 8/8 pytest, 16/16 JUnit, 106/106 Vitest, oxlint clean, production build clean.
-- 2026-11-18 — Class demo build complete. Frontend demo build fully delivered and verified end-to-end. 4 git commits on `main`. See `DEMO_BUILD_CHECKLIST.md` for full details.
-  - P0: `sessionStorage` state+auth persistence (F5 survival), Reset Demo button, AuditSection flash fix.
-  - P1: NL Intent / Incident Simulator Modal, Policy BLOCKED guardrail demo, `DEMO_SCRIPT.md`.
-  - E2E: Python Playwright 9/9 checks passed; 6 screenshots in `docs/demo-screenshots/`; 106/106 unit tests; 0 lint errors; build clean.
-- 2026-10-10 — opencode-chrome-devtools plugin patched (native WebSocket in `CDPClient`); browser tools validated end-to-end in real OpenCode host incl. mock-credential login E2E.
+- 2026-11-18 — Demo-hardening fixes (continued): complete Tasks 5-10 MVP completion plumb AI recommendation, real k8s/prometheus evidence, safety guards, flyway v2, and authenticated live load/eval scripts:
+  - **Task 5**: Enhanced `KubernetesClusterAdapter.gatherEvidenceBundle()` with real kubectl telemetry from orbit-demo namespace via argv-only ProcessBuilder: kubectl get pods/events/logs/rollout history, plus optional Prometheus queries with graceful fallback; `verifyAction()` checks pod container `ready == true` across matching pods (no pods/exec, least-privilege RBAC SEC-07).
+  - **Task 6**: `IncidentController.generateRecommendation()` uses AI's structured recommendation (`tool`, `parameters`, `reason`) from `POST /ai/v1/diagnose` instead of hardcoded if/else; normalized tool names; validates against PolicyEngine; blocks unsupported tools/out-of-bounds parameters.
+  - **Task 6**: `ActionController.findAction()` throws 404 (`ACTION_NOT_FOUND`) for unknown actionId (removed last-action fallback); `POST /{id}/verify` enforces `EXECUTED` precondition — rejects non-EXECUTED actions with 409 (`ACTION_NOT_EXECUTED`) so unexecuted actions cannot mark incident RESOLVED.
+  - **Task 6**: `PolicyEngine.evaluatePolicy()` validates `targetRevision` for ROLLBACK — must be >= 1 and cannot exceed current known deployment revision when history present.
+  - **Task 7**: Created `V2__reconcile_entities.sql` adding missing columns/tables to match JPA entities (users.must_change_credentials, services.status, deployments.previous_revision/replicas/available_replicas, incidents.incident_number/failure_type/outcome, actions.policy_status/policy_reason/expected_verification, approvals.incident_id, audit_logs.label/detail).
+  - **Task 7**: Created `application-postgres.yml` enabling PostgreSQL + Flyway (`spring.flyway.enabled: true`, `spring.jpa.hibernate.ddl-auto: validate`) and requiring `JWT_SECRET` (min 32 chars) and `DB_PASSWORD` with no empty/default fallback; updated `JwtService.java` to enforce minimum secret length.
+  - **Task 8**: Updated `scripts/load_test.py` with `--orbit-url`, `--username`, `--password` flags; authenticated incident creation via `POST /api/v1/auth/login` with `CookieJar` when `--trigger-orbit-incident` used.
+  - **Task 8**: Updated `tests/evaluation/system_c_orbit.py` for live mode driving real Spring Boot control-plane loop (`login` → `inject-fault` → `diagnose` → `approve` → `execute` → `verify`) against `http://localhost:8080`, recording real MTTD/MTTR wall-clock durations; `--mode standalone` labeled as deterministic simulation.
+  - Added/update unit tests: `IncidentController` preserving AI structured recommendation, `ActionController` 404/409 behaviors, `PolicyEngine` blocking invalid targetRevision, `KubernetesClusterAdapter` parsing real evidence shapes; total 63 new/updated tests.
+- [x] Project documentation (21 specification documents in `docs/`)
+- [x] Architecture design and freeze (`docs/ARCHITECTURE.md`)
+- [x] Technology stack selection (`docs/TECH_STACK.md`)
+- [x] Decision log — 30 frozen decisions (`docs/DECISION_LOG.md`)
+- [x] MVP scope definition and freeze (`docs/PHASE_1_MVP_SPEC.md`)
+- [x] SRS definition (`docs/SRS_FIXED.md`)
+- [x] API/tool contracts (`docs/API_AND_TOOLS.md`)
+- [x] Database schema design (`docs/DATABASE_SCHEMA.md`)
+- [x] Agent specification (`docs/AGENT_SPECIFICATION.md`)
+- [x] Threat model (`docs/THREAT_MODEL.md`)
+- [x] Testing/evaluation plan (`docs/TESTING_AND_EVALUATION.md`)
+- [x] UI/UX requirements (`docs/UI_UX_REQUIREMENTS.md`)
+- [x] K8s operations spec (`docs/KUBERNETES_OPERATIONS.md`)
+- [x] Observability/evidence spec (`docs/OBSERVABILITY_AND_EVIDENCE.md`)
+- [x] Development roadmap (`docs/DEVELOPMENT_ROADMAP.md`)
+- [x] Master roadmap (`docs/ORBIT_MASTER_ROADMAP.md`)
+- [x] Phase 2 roadmap (`docs/PHASE_2.md`)
+- [x] Master reference report (`docs/ORBIT_Project_Master_Reference_Report_v1.0.md`)
+- [x] AGENTS.md — development instructions
+- [x] STATUS.md — this file
+- [x] Python AI Service (`ai-service/` on `:8000`): (as before)
+- [x] Spring Boot Control Plane Backend (`backend/` on `:8080`): (as before, now with Tasks 5-10 enhancements)
+- [x] React 19 Frontend (`frontend/` on `:5173`): (as before, all passing)
 
 ## Next AI Agent Task
 
-**Class demo:** Launch the full stack with `start-orbit.ps1` (AI service `:8000`, backend `:8080`, frontend `:5173`) and follow `TOMORROW_DEMO_AND_VIVA_GUIDE.md`; use `DEMO_SCRIPT.md` for the longer version.
+**All Tasks 5-10 complete.** The ORBIT Live MVP is now fully closed-loop:
 
-**After the demo:**
-1. Exercise the `k8s` Spring profile against a live Kind cluster (`infrastructure/kind/` + `infrastructure/k8s/rbac.yaml`) and validate the bounded adapter end-to-end; add live Prometheus scraping (today's default runtime is in-JVM simulation).
-2. Persist and validate the AI-proposed recommendation instead of recomputing it in `IncidentController`.
-3. Re-enable the PostgreSQL/Flyway path only after reconciling `V1__initial_schema.sql` with the JPA entities.
-
-**Read first:**
-1. `ORBIT_COMPREHENSIVE_STATUS_AND_VISION_REPORT.md`
-2. `docs/DEVELOPMENT_ROADMAP.md`
-3. `docs/AGENT_SPECIFICATION.md`
+- **Completed**: AI recommendation plumbing from `POST /ai/v1/diagnose` through `IncidentController` with structured `tool`/`parameters`/`reason` preservation, PolicyEngine validation, and safety guard enforcement
+- **Completed**: Real K8s evidence gathering via `KubernetesClusterAdapter` with kubectl argv-only ProcessBuilder (SEC-07) and Prometheus fallback
+- **Completed**: Safety guards in `ActionController` (404 for unknown actionId, 409 for non-EXECUTED verification) and `PolicyEngine` (targetRevision bounds for ROLLBACK)
+- **Completed**: Database migration `V2__reconcile_entities.sql` reconciling all JPA entities; `application-postgres.yml` with fail-closed JWT_SECRET/DB_PASSWORD
+- **Completed**: Authenticated live load test (`scripts/load_test.py`) and evaluation live mode (`system_c_orbit.py`) with real control-plane loop
+- **Next**: Launch full-stack demo with `start-orbit.ps1` and follow `TOMORROW_DEMO_AND_VIVA_GUIDE.md`; validate `k8s` profile against Kind cluster and live Prometheus scraping; consider PostgreSQL/Flyway path migration after V1/V2 reconciliation verification

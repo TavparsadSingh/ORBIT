@@ -23,8 +23,16 @@ public class JwtService {
     private final long expirationMs;
 
     public JwtService(
-            @Value("${orbit.jwt.secret:orbit-agentic-devops-jwt-secret-key-32-chars-min-secure-2026}") String secret,
+            @Value("${orbit.jwt.secret:}") String secret,
             @Value("${orbit.jwt.expiration-ms:86400000}") long expirationMs) {
+        // Fail closed: JWT_SECRET must be explicitly set with minimum 32 characters.
+        // No insecure empty/default fallback.
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("JWT secret is not configured. Set orbit.jwt.secret (min 32 chars) in environment.");
+        }
+        if (secret.length() < 32) {
+            throw new IllegalStateException("JWT secret is too short: " + secret.length() + " chars. Minimum 32 characters required for HS256 security.");
+        }
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.expirationMs = expirationMs;
     }

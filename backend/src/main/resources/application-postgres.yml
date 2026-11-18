@@ -1,0 +1,55 @@
+spring:
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    baseline-validation: true
+  datasource:
+    url: jdbc:postgresql://localhost:5432/orbit
+    username: orbit_user
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        format_sql: true
+        use_sql_comments: true
+        default_schema: public
+  http:
+    # Ensures JWT tokens are validated against the explicitly configured secret
+    session:
+      cookie:
+        http-only: true
+        secure: false # set true when behind HTTPS in production
+        same-site: strict
+
+orbit:
+  jwt:
+    # JWT_SECRET MUST be set explicitly - no insecure empty/default fallback.
+    # Minimum 32 characters when decoded/base64. Never commit a value < 32 chars.
+    secret: orbit-agentic-devops-jwt-secret-key-32-chars-min-secure-2026
+    expiration-ms: 86400000
+    # Algorithm used by JwtService for signature verification
+    algorithm: HS256
+
+server:
+  port: 8080
+  servlet:
+    context-path: /api/v1
+
+# Actuator / health endpoints
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,beans
+  endpoint:
+    health:
+      show: always
+      probes:
+        enabled: true

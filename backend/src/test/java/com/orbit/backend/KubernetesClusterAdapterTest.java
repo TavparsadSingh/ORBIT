@@ -1,5 +1,6 @@
 package com.orbit.backend;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orbit.backend.dto.ApiException;
 import com.orbit.backend.service.ClusterRuntimeService;
@@ -32,10 +33,69 @@ class KubernetesClusterAdapterTest {
             }
             """;
 
+    private static final String PODS_JSON = """
+            {
+              "items": [
+                {
+                  "metadata": {"name": "orders-service-abc123", "namespace": "orbit-demo"},
+                  "status": {
+                    "phase": "Running",
+                    "startTime": "2026-01-01T00:00:00Z",
+                    "containerStatuses": [
+                      {"name": "orders", "ready": true, "restartCount": 0, "state": {"running": {"startedAt": "2026-01-01T00:00:00Z"}}}
+                    ],
+                    "conditions": [
+                      {"type": "Ready", "status": "True", "reason": "PodReady", "message": ""}
+                    ]
+                  }
+                }
+              ]
+            }
+            """;
+
+    private static final String PODS_JSON_WITH_RESTARTS = """
+            {
+              "items": [
+                {
+                  "metadata": {"name": "orders-service-abc123", "namespace": "orbit-demo"},
+                  "status": {
+                    "phase": "Running",
+                    "startTime": "2026-01-01T00:00:00Z",
+                    "containerStatuses": [
+                      {"name": "orders", "ready": true, "restartCount": 2, "state": {"running": {"startedAt": "2026-01-01T01:00:00Z"}}}
+                    ],
+                    "conditions": [
+                      {"type": "Ready", "status": "True", "reason": "PodReady", "message": ""}
+                    ]
+                  }
+                }
+              ]
+            }
+            """;
+
+    private static final String EVENTS_JSON = """
+            {
+              "items": [
+                {"lastTimestamp": "2026-01-01T00:05:00Z", "type": "Normal", "reason": "Scheduled", "message": "Successfully assigned", "involvedObject": {"kind": "Pod", "name": "orders-service-abc123"}},
+                {"lastTimestamp": "2026-01-01T00:06:00Z", "type": "Normal", "reason": "Pulled", "message": "Container image pulled", "involvedObject": {"kind": "Pod", "name": "orders-service-abc123"}}
+              ]
+            }
+            """;
+
+    private static final String ROLLOUT_HISTORY_TEXT = """
+            REVISION  CHANGE-CAUSE
+            1         <none>
+            2         kubectl rollout restart deployment/orders-service
+            3         kubectl set image deployment/orders-service orders=orbit/orders-service:v2
+            """;
+
     /** Simulates a reachable (or unreachable) cluster for the bounded command seam. */
     private static class StubAdapter extends KubernetesClusterAdapter {
         private final boolean available;
         private final String deploymentJson;
+        private final String podsJson;
+        private final String eventsJson;
+        private final String rolloutHistoryText;
         private final List<List<String>> invocations = new CopyOnWriteArrayList<>();
 
         StubAdapter(boolean available) {
@@ -43,9 +103,17 @@ class KubernetesClusterAdapterTest {
         }
 
         StubAdapter(boolean available, String deploymentJson) {
+            this(available, deploymentJson, PODS_JSON, EVENTS_JSON, ROLLOUT_HISTORY_TEXT);
+        }
+
+        StubAdapter(boolean available, String deploymentJson, String podsJson,
+                    String eventsJson, String rolloutHistoryText) {
             super(new ObjectMapper());
             this.available = available;
             this.deploymentJson = deploymentJson;
+            this.podsJson = podsJson;
+            this.eventsJson = eventsJson;
+            this.rolloutHistoryText = rolloutHistoryText;
         }
 
         @Override
@@ -54,14 +122,35 @@ class KubernetesClusterAdapterTest {
             if (!available) {
                 return KubectlResult.failed("The connection to the server was refused");
             }
+            // deployment get (for verification)
             if (args.length >= 2 && "get".equals(args[0]) && "deployment".equals(args[1])) {
                 return KubectlResult.ok(deploymentJson);
+            }
+            // pods get (for evidence and verification)
+            if (args.length >= 2 && "get".equals(args[0]) && "pods".equals(args[1])) {
+                return KubectlResult.ok(podsJson);
+            }
+            // events get
+            if (args.length >= 2 && "get".equals(args[0]) && "events".equals(args[1])) {
+                return KubectlResult.ok(eventsJson);
+            }
+            // logs (current and --previous)
+            if (args.length >= 2 && "logs".equals(args[0])) {
+                return KubectlResult.ok("2026-01-01 INFO Application started\n2026-01-01 INFO Ready to serve");
+            }
+            // rollout history
+            if (args.length >= 3 && "rollout".equals(args[0]) && "history".equals(args[1])) {
+                return KubectlResult.ok(rolloutHistoryText);
             }
             return KubectlResult.ok("{\"kind\":\"Status\"}");
         }
 
         List<String> lastCommand() {
             return invocations.get(invocations.size() - 1);
+        }
+
+        List<List<String>> allInvocations() {
+            return invocations;
         }
     }
 
@@ -143,8 +232,20 @@ class KubernetesClusterAdapterTest {
                     adapter.lastCommand(), name + " rollback command");
 
             Map<String, Object> evidence = adapter.gatherEvidenceBundle(serviceId);
-            assertEquals(List.of("get", "pods", "-l", "app=" + name, "-n", "orbit-demo", "-o", "json"),
-                    adapter.lastCommand(), name + " pod query command");
+            // Verify pod query command was invoked (not necessarily last)
+            List<List<String>> invocations = adapter.allInvocations();
+            boolean podQueryFound = invocations.stream()
+                    .anyMatch(cmd -> cmd.size() >= 7
+                            && "get".equals(cmd.get(0))
+                            && "pods".equals(cmd.get(1))
+                            && "-l".equals(cmd.get(2))
+                            && ("app=" + name).equals(cmd.get(3))
+                            && "-n".equals(cmd.get(4))
+                            && "orbit-demo".equals(cmd.get(5))
+                            && "-o".equals(cmd.get(6))
+                            && "json".equals(cmd.get(7)));
+            assertTrue(podQueryFound, name + " pod query command not found in invocations: " + invocations);
+
             assertEquals("app=" + name,
                     ((Map<?, ?>) evidence.get("adapter")).get("podSelector"), name + " evidence selector");
         }
@@ -191,6 +292,125 @@ class KubernetesClusterAdapterTest {
     }
 
     @Test
+    void testEvidenceBundleContainsRealPodData() {
+        StubAdapter adapter = newAdapter(true);
+        Map<String, Object> evidence = adapter.gatherEvidenceBundle("svc-orders");
+
+        // Verify kubernetes.pods structure
+        Map<String, Object> k8s = (Map<String, Object>) evidence.get("kubernetes");
+        assertNotNull(k8s);
+        List<Map<String, Object>> pods = (List<Map<String, Object>>) k8s.get("pods");
+        assertNotNull(pods);
+        assertFalse(pods.isEmpty());
+        Map<String, Object> pod = pods.get(0);
+        assertEquals("orders-service-abc123", pod.get("name"));
+        assertEquals("Running", pod.get("phase"));
+        assertEquals(0, pod.get("restarts"));
+        assertNotNull(pod.get("containers"));
+        assertNotNull(pod.get("conditions"));
+    }
+
+    @Test
+    void testEvidenceBundleContainsEvents() {
+        StubAdapter adapter = newAdapter(true);
+        Map<String, Object> evidence = adapter.gatherEvidenceBundle("svc-orders");
+
+        List<Map<String, Object>> events = (List<Map<String, Object>>) evidence.get("events");
+        assertNotNull(events);
+        assertFalse(events.isEmpty());
+        Map<String, Object> event = events.get(0);
+        assertNotNull(event.get("time"));
+        assertNotNull(event.get("type"));
+        assertNotNull(event.get("reason"));
+        assertNotNull(event.get("message"));
+        assertNotNull(event.get("involvedKind"));
+        assertNotNull(event.get("involvedName"));
+    }
+
+    @Test
+    void testEvidenceBundleContainsLogs() {
+        StubAdapter adapter = newAdapter(true);
+        Map<String, Object> evidence = adapter.gatherEvidenceBundle("svc-orders");
+
+        List<Map<String, Object>> logs = (List<Map<String, Object>>) evidence.get("logs");
+        assertNotNull(logs);
+        assertFalse(logs.isEmpty());
+        // Should have at least current logs
+        Map<String, Object> log = logs.get(0);
+        assertEquals(false, log.get("previous"));
+        assertEquals("INFO", log.get("level"));
+        assertNotNull(log.get("message"));
+    }
+
+    @Test
+    void testEvidenceBundleContainsPreviousLogsWhenRestarts() {
+        // Use PODS_JSON_WITH_RESTARTS which has restartCount=2
+        StubAdapter adapter = new StubAdapter(true, AVAILABLE_DEPLOYMENT_JSON,
+                PODS_JSON_WITH_RESTARTS, EVENTS_JSON, ROLLOUT_HISTORY_TEXT);
+        adapter.registerWorkload("svc-orders", "orders-service", "orders-service", "orbit-demo",
+                "orbit/orders-service:v1.0.0", 2);
+        Map<String, Object> evidence = adapter.gatherEvidenceBundle("svc-orders");
+
+        List<Map<String, Object>> logs = (List<Map<String, Object>>) evidence.get("logs");
+        assertNotNull(logs);
+        // Should have current + previous logs (2 entries)
+        assertTrue(logs.size() >= 2, "Expected current and previous logs");
+        boolean hasPrevious = logs.stream().anyMatch(l -> Boolean.TRUE.equals(l.get("previous")));
+        assertTrue(hasPrevious, "Expected previous logs entry when restarts > 0");
+    }
+
+    @Test
+    void testEvidenceBundleContainsRolloutHistory() {
+        StubAdapter adapter = newAdapter(true);
+        Map<String, Object> evidence = adapter.gatherEvidenceBundle("svc-orders");
+
+        List<Map<String, Object>> rolloutHistory = (List<Map<String, Object>>) evidence.get("rolloutHistory");
+        assertNotNull(rolloutHistory);
+        assertFalse(rolloutHistory.isEmpty());
+        Map<String, Object> rev = rolloutHistory.get(0);
+        assertNotNull(rev.get("revision"));
+        assertNotNull(rev.get("changeCause"));
+    }
+
+    @Test
+    void testEvidenceBundleIncludesAdapterMetadata() {
+        StubAdapter adapter = newAdapter(true);
+        Map<String, Object> evidence = adapter.gatherEvidenceBundle("svc-orders");
+
+        Map<String, Object> adapterMeta = (Map<String, Object>) evidence.get("adapter");
+        assertNotNull(adapterMeta);
+        assertEquals("orbit-demo", adapterMeta.get("namespace"));
+        assertEquals("orders-service", adapterMeta.get("deployment"));
+        assertEquals("app=orders-service", adapterMeta.get("podSelector"));
+        assertTrue((Boolean) adapterMeta.get("clusterReachable"));
+        assertEquals("KubernetesClusterAdapter", adapterMeta.get("runtime"));
+        assertEquals("http://localhost:9090", adapterMeta.get("prometheusUrl"));
+    }
+
+    @Test
+    void testEvidenceBundleContainsDeploymentSummary() {
+        StubAdapter adapter = newAdapter(true);
+        Map<String, Object> evidence = adapter.gatherEvidenceBundle("svc-orders");
+
+        Map<String, Object> deployment = (Map<String, Object>) evidence.get("deployment");
+        assertNotNull(deployment);
+        assertEquals("orders-service", deployment.get("name"));
+        assertEquals("orbit-demo", deployment.get("namespace"));
+        assertEquals(2, deployment.get("replicas"));
+        assertEquals(2, deployment.get("availableReplicas"));
+    }
+
+    @Test
+    void testEvidenceBundleHasWarningsWhenUnreachable() {
+        StubAdapter adapter = newAdapter(false);
+        Map<String, Object> evidence = adapter.gatherEvidenceBundle("svc-orders");
+
+        assertTrue(evidence.containsKey("evidenceWarnings"));
+        List<String> warnings = (List<String>) evidence.get("evidenceWarnings");
+        assertFalse(warnings.isEmpty());
+    }
+
+    @Test
     void testVerificationIsFailClosedAndSupportsSimulationModes() {
         StubAdapter unavailable = newAdapter(false);
         assertEquals("INCONCLUSIVE", unavailable.verifyAction("svc-orders").get("status"));
@@ -199,6 +419,59 @@ class KubernetesClusterAdapterTest {
         assertEquals("SUCCESS", reachable.verifyAction("svc-orders").get("status"));
         assertEquals("FAILED", reachable.verifyAction("svc-orders", "SIMULATE_FAILED").get("status"));
         assertEquals("INCONCLUSIVE", reachable.verifyAction("svc-orders", "SIMULATE_INCONCLUSIVE").get("status"));
+    }
+
+    @Test
+    void testVerificationChecksPodReadiness() {
+        // When pods are ready (from PODS_JSON), verification should be SUCCESS
+        StubAdapter reachable = newAdapter(true);
+        Map<String, Object> result = reachable.verifyAction("svc-orders");
+        assertEquals("SUCCESS", result.get("status"));
+        // Should have checked pod readiness via pods get (not pods/exec)
+        List<List<String>> invocations = reachable.allInvocations();
+        boolean podReadinessCheckFound = invocations.stream()
+                .anyMatch(cmd -> cmd.size() >= 7
+                        && "get".equals(cmd.get(0))
+                        && "pods".equals(cmd.get(1))
+                        && "-l".equals(cmd.get(2))
+                        && "app=orders-service".equals(cmd.get(3))
+                        && "-n".equals(cmd.get(4))
+                        && "orbit-demo".equals(cmd.get(5))
+                        && "-o".equals(cmd.get(6))
+                        && "json".equals(cmd.get(7)));
+        assertTrue(podReadinessCheckFound, "Pod readiness check not found in invocations: " + invocations);
+    }
+
+    @Test
+    void testVerificationReturnsInconclusiveWhenPodsNotReady() {
+        // Pods JSON with Ready condition False
+        String podsNotReadyJson = """
+                {
+                  "items": [
+                    {
+                      "metadata": {"name": "orders-service-abc123"},
+                      "status": {
+                        "phase": "Running",
+                        "containerStatuses": [
+                          {"name": "orders", "ready": false, "restartCount": 0, "state": {"waiting": {"reason": "CrashLoopBackOff"}}}
+                        ],
+                        "conditions": [
+                          {"type": "Ready", "status": "False", "reason": "ContainersNotReady", "message": ""}
+                        ]
+                      }
+                    }
+                  ]
+                }
+                """;
+        StubAdapter adapter = new StubAdapter(true, AVAILABLE_DEPLOYMENT_JSON,
+                podsNotReadyJson, EVENTS_JSON, ROLLOUT_HISTORY_TEXT);
+        adapter.registerWorkload("svc-orders", "orders-service", "orders-service", "orbit-demo",
+                "orbit/orders-service:v1.0.0", 2);
+
+        Map<String, Object> result = adapter.verifyAction("svc-orders");
+        // Deployment is fully available but pods not ready -> INCONCLUSIVE
+        assertEquals("INCONCLUSIVE", result.get("status"));
+        assertEquals("PODS_NOT_READY", ((Map<?, ?>) result.get("checks")).get("deploymentState"));
     }
 
     @Test
