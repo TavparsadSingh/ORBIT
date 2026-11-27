@@ -5,6 +5,10 @@ Nodes:
   2. analyze_evidence: Scans Kubernetes pods, events, logs, and Prometheus metrics for diagnostic anomalies.
   3. synthesize_diagnosis: Formulates an evidence-attributed root-cause diagnosis with confidence scoring.
   4. plan_remediation: Recommends an allow-listed recovery tool (restart, rollback, or scale) with bounded parameters.
+
+Provider selection: The synthesize_diagnosis node uses the provider-aware LLM via
+app.llm.run_llm_diagnosis, which accepts an optional provider_id. The workflow
+state carries a provider_id field; if absent, the configured default is used.
 """
 
 import time
@@ -15,6 +19,7 @@ from app.graph.state import DiagnosticState, AgentTraceStep, DiagnosisDetail, Ac
 from app.security.sanitizer import sanitize_telemetry_value, scan_for_prompt_injection
 from app.config import OLLAMA_MODEL, OLLAMA_ENABLED
 from app.llm import run_llm_diagnosis
+from app.providers import get_provider_model_name
 
 
 def parse_context_node(state: DiagnosticState) -> Dict[str, Any]:
@@ -203,13 +208,14 @@ def synthesize_diagnosis_node(state: DiagnosticState) -> Dict[str, Any]:
     evidence = state.get("evidence", {})
     incident = state.get("incident", {})
     service_name = incident.get("service", "target-service")
+    provider_id = state.get("provider_id")
 
-    # 1. Attempt local LLM synthesis via Ollama (qwen2.5-coder:7b)
-    llm_output = None
-    if OLLAMA_ENABLED:
-        llm_output = run_llm_diagnosis(incident, evidence, anomalies)
+    # 1. Attempt LLM synthesis via the selected provider
+    llm_output = run_llm_diagnosis(incident, evidence, anomalies, provider_id=provider_id)
 
     if llm_output is not None:
+        pid = provider_id or "ollama"
+        model_name = get_provider_model_name(pid)
         duration_ms = int((time.time() - start_time) * 1000)
         diagnosis: DiagnosisDetail = {
             "category": llm_output.diagnosis.category,
@@ -227,7 +233,7 @@ def synthesize_diagnosis_node(state: DiagnosticState) -> Dict[str, Any]:
             "node": "synthesize_diagnosis",
             "durationMs": max(1, duration_ms),
             "summary": (
-                f"Ollama ({OLLAMA_MODEL}) synthesized {llm_output.diagnosis.category} "
+                f"LLM ({model_name}) synthesized {llm_output.diagnosis.category} "
                 f"({int(llm_output.diagnosis.confidence * 100)}% confidence) citing "
                 f"{len(llm_output.diagnosis.evidenceReferences)} evidence keys."
             ),
@@ -237,7 +243,7 @@ def synthesize_diagnosis_node(state: DiagnosticState) -> Dict[str, Any]:
         return {
             "diagnosis": diagnosis,
             "recommendation": recommendation,
-            "modelUsed": f"ollama/{OLLAMA_MODEL}",
+            "modelUsed": model_name,
             "agentTrace": traces,
         }
 
@@ -267,6 +273,31 @@ def synthesize_diagnosis_node(state: DiagnosticState) -> Dict[str, Any]:
     ]
     scores.sort(key=lambda x: x[1], reverse=True)
     best_category, best_score = scores[0]
+
+    # If no anomalies detected and no description keywords match, fail closed:
+    # do not produce a recommendation without evidence.
+    if best_score == 0:
+        duration_ms = int((time.time() - start_time) * 1000)
+        diagnosis: DiagnosisDetail = {
+            "category": "CRASH_LOOP_BACKOFF",
+            "summary": f"Insufficient evidence to determine failure category for '{service_name}'.",
+            "confidence": 0.0,
+            "evidenceReferences": [],
+            "explanation": "No anomalies detected in the provided telemetry. Cannot produce an evidence-grounded diagnosis.",
+        }
+        trace_step: AgentTraceStep = {
+            "node": "synthesize_diagnosis",
+            "durationMs": max(1, duration_ms),
+            "summary": "No anomalies detected; diagnosis confidence is zero. No recommendation will be produced.",
+        }
+        traces = list(state.get("agentTrace", []))
+        traces.append(trace_step)
+        return {
+            "diagnosis": diagnosis,
+            "recommendation": None,
+            "modelUsed": "fallback-rules",
+            "agentTrace": traces,
+        }
 
     # Select references
     relevant_refs = [a["ref"] for a in anomalies][:4]
@@ -326,7 +357,12 @@ def synthesize_diagnosis_node(state: DiagnosticState) -> Dict[str, Any]:
 
 
 def plan_remediation_node(state: DiagnosticState) -> Dict[str, Any]:
-    """Node 4: Plan bounded remediation action strictly using allow-listed tools."""
+    """Node 4: Plan bounded remediation action strictly using allow-listed tools.
+
+    If no recommendation exists (e.g. because evidence was insufficient and
+    the LLM was unavailable), this node does NOT invent a fallback action.
+    It fails closed by returning no recommendation.
+    """
     start_time = time.time()
     existing_rec = state.get("recommendation")
     model_used = state.get("modelUsed", "fallback-rules")
@@ -347,8 +383,24 @@ def plan_remediation_node(state: DiagnosticState) -> Dict[str, Any]:
             "agentTrace": traces,
         }
 
-    # Deterministic rule-based recommendation fallback
+    # If diagnosis had zero confidence or no anomalies, fail closed
     diagnosis = state.get("diagnosis", {})
+    confidence = diagnosis.get("confidence", 0.0)
+    if confidence == 0.0:
+        duration_ms = int((time.time() - start_time) * 1000)
+        trace_step: AgentTraceStep = {
+            "node": "plan_remediation",
+            "durationMs": max(1, duration_ms),
+            "summary": "No safe recommendation: diagnosis confidence is zero. Failing closed.",
+        }
+        traces = list(state.get("agentTrace", []))
+        traces.append(trace_step)
+        return {
+            "recommendation": None,
+            "agentTrace": traces,
+        }
+
+    # Deterministic rule-based recommendation from diagnosis category
     category = diagnosis.get("category", "")
     incident = state.get("incident", {})
     service_id = incident.get("serviceId") or incident.get("service") or "svc-orders"
@@ -370,7 +422,7 @@ def plan_remediation_node(state: DiagnosticState) -> Dict[str, Any]:
         params = {"serviceId": service_id, "replicas": 4}
         reason = f"Scale {service_id} horizontally to 4 replicas to bring P99 latency within 200ms SLA."
     else:
-        # Default for CRASH_LOOP_BACKOFF
+        # CRASH_LOOP_BACKOFF — only if we have evidence
         tool = "rollback_deployment"
         params = {"serviceId": service_id, "targetRevision": prev_revision}
         reason = f"Roll back {service_id} to previous revision {prev_revision} to revert the crashing code change."

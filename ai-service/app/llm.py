@@ -1,22 +1,22 @@
-"""Ollama LLM Integration for ORBIT Diagnostic Service.
+"""LLM Integration for ORBIT Diagnostic Service.
 
-Connects to local Ollama instance (qwen2.5-coder:7b) via langchain-ollama,
-using structured JSON Schema output to guarantee schema compliance.
-Includes resilient fallback when Ollama is unreachable or times out.
+Connects to the selected provider (Ollama or OpenAI-compatible) for structured
+diagnosis and intent extraction. API keys stay server-side.
 """
 
 import json
 import logging
-import re
 from typing import Any, Dict, List, Literal, Optional, Tuple
-import httpx
+
 from pydantic import BaseModel, Field, field_validator
 
-from app.config import (
-    OLLAMA_BASE_URL,
-    OLLAMA_MODEL,
-    OLLAMA_ENABLED,
-    OLLAMA_TIMEOUT_SECONDS,
+from app.config import OLLAMA_MODEL, OLLAMA_ENABLED
+from app.providers import (
+    check_ollama_status,
+    get_chat_llm,
+    get_provider_model_name,
+    resolve_provider_id,
+    ProviderUnavailableError,
 )
 
 logger = logging.getLogger("orbit.ai.llm")
@@ -116,48 +116,6 @@ class LLMDiagnosticOutput(BaseModel):
     recommendation: LLMRecommendation
 
 
-# --- Health & Reachability Prober ---
-
-def check_ollama_status(timeout_seconds: float = 2.0) -> Tuple[bool, bool]:
-    """Check if Ollama server is running and if OLLAMA_MODEL is loaded.
-    
-    Returns:
-        (is_reachable, model_available)
-    """
-    if not OLLAMA_ENABLED:
-        return False, False
-
-    try:
-        url = f"{OLLAMA_BASE_URL}/api/tags"
-        resp = httpx.get(url, timeout=timeout_seconds)
-        if resp.status_code == 200:
-            data = resp.json()
-            models = [m.get("name", "").split(":")[0] for m in data.get("models", [])]
-            full_models = [m.get("name", "") for m in data.get("models", [])]
-            target = OLLAMA_MODEL.split(":")[0]
-            model_available = OLLAMA_MODEL in full_models or target in models
-            return True, model_available
-    except Exception as e:
-        logger.debug(f"Ollama reachability probe failed: {e}")
-        return False, False
-
-    return False, False
-
-
-def get_ollama_llm(timeout: Optional[float] = None):
-    """Instantiate ChatOllama with configured parameters."""
-    from langchain_ollama import ChatOllama
-
-    timeout_val = timeout or OLLAMA_TIMEOUT_SECONDS
-    return ChatOllama(
-        model=OLLAMA_MODEL,
-        base_url=OLLAMA_BASE_URL,
-        temperature=0.0,
-        num_ctx=4096,
-        client_kwargs={"timeout": timeout_val},
-    )
-
-
 # --- Natural-Language Intent Parser ---
 
 INTENT_SYSTEM_PROMPT = """You are an operational intent parser for ORBIT, a Kubernetes-focused Agentic DevOps platform.
@@ -173,17 +131,20 @@ CRITICAL SAFETY & CONTRACT DIRECTIVES:
 6. confidence is a float between 0.0 and 1.0 (e.g. 0.90).
 """
 
-def run_llm_intent(query: str) -> Optional[LLMIntentExtraction]:
-    """Attempt natural language intent parsing via Ollama qwen2.5-coder:7b."""
-    if not OLLAMA_ENABLED:
+def run_llm_intent(query: str, provider_id: Optional[str] = None) -> Optional[LLMIntentExtraction]:
+    """Attempt natural language intent parsing via the selected provider."""
+    try:
+        pid = resolve_provider_id(provider_id or "ollama")
+    except ProviderUnavailableError:
         return None
 
-    try:
+    if pid == "ollama":
         reachable, _ = check_ollama_status(timeout_seconds=1.5)
         if not reachable:
             return None
 
-        llm = get_ollama_llm()
+    try:
+        llm = get_chat_llm(pid)
         structured_llm = llm.with_structured_output(LLMIntentExtraction, method="json_schema")
         result: LLMIntentExtraction = structured_llm.invoke([
             ("system", INTENT_SYSTEM_PROMPT),
@@ -198,7 +159,6 @@ def run_llm_intent(query: str) -> Optional[LLMIntentExtraction]:
 
         if result.actionType == "SCALE":
             reps = result.parameters.get("replicas", 3)
-            # Bound replicas between 1 and 5
             try:
                 reps = max(1, min(5, int(reps)))
             except (ValueError, TypeError):
@@ -214,7 +174,7 @@ def run_llm_intent(query: str) -> Optional[LLMIntentExtraction]:
 
         return result
     except Exception as e:
-        logger.warning(f"Ollama intent extraction failed ({e}), falling back to rule engine.")
+        logger.warning(f"LLM intent extraction failed ({e}), falling back to rule engine.")
         return None
 
 
@@ -243,17 +203,21 @@ def run_llm_diagnosis(
     incident: Dict[str, Any],
     evidence: Dict[str, Any],
     anomalies: List[Dict[str, Any]],
+    provider_id: Optional[str] = None,
 ) -> Optional[LLMDiagnosticOutput]:
-    """Execute Ollama qwen2.5-coder:7b diagnosis and remediation planning with structured output."""
-    if not OLLAMA_ENABLED:
+    """Execute diagnosis and remediation planning with structured output via the selected provider."""
+    try:
+        pid = resolve_provider_id(provider_id or "ollama")
+    except ProviderUnavailableError:
         return None
 
-    try:
+    if pid == "ollama":
         reachable, _ = check_ollama_status(timeout_seconds=2.0)
         if not reachable:
             return None
 
-        llm = get_ollama_llm()
+    try:
+        llm = get_chat_llm(pid)
         structured_llm = llm.with_structured_output(LLMDiagnosticOutput, method="json_schema")
 
         # Compile concise context payload for LLM
@@ -282,7 +246,7 @@ def run_llm_diagnosis(
 
         # Validate allow-listed tool
         if result.recommendation.tool not in ["restart_service", "rollback_deployment", "scale_service"]:
-            logger.warning(f"Ollama returned non-allow-listed tool '{result.recommendation.tool}'. Forcing fallback.")
+            logger.warning(f"LLM returned non-allow-listed tool '{result.recommendation.tool}'. Forcing fallback.")
             return None
 
         # Sanitize parameters
@@ -308,5 +272,5 @@ def run_llm_diagnosis(
 
         return result
     except Exception as e:
-        logger.warning(f"Ollama diagnosis execution failed ({e}), falling back to deterministic rule engine.")
+        logger.warning(f"LLM diagnosis execution failed ({e}), falling back to deterministic rule engine.")
         return None

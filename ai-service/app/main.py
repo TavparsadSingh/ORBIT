@@ -2,11 +2,12 @@
 
 Provides:
   - GET  /ai/v1/health: Service status.
-  - POST /ai/v1/intent: Natural language operational query parser.
+  - GET  /ai/v1/providers: Configured AI providers (no secrets).
+  - POST /ai/v1/intent: Natural language operational query parser (fails closed).
   - POST /ai/v1/diagnose: 4-node LangGraph diagnosis and remediation planner with injection defense.
+  - POST /ai/v1/agent/chat: Read-only bounded conversational investigation agent.
 """
 
-import re
 from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,14 +15,26 @@ from pydantic import BaseModel, Field
 
 from app.graph.workflow import DIAGNOSTIC_GRAPH
 from app.graph.state import DiagnosticState
-from app.security.sanitizer import scan_for_prompt_injection
 from app.config import OLLAMA_MODEL
-from app.llm import check_ollama_status, run_llm_intent
+from app.llm import run_llm_intent
+from app.providers import (
+    ProviderInfo,
+    ProviderUnavailableError,
+    check_ollama_status,
+    get_default_provider_id,
+    get_provider_model_name,
+    list_providers,
+    resolve_provider_id,
+)
+from app.agent.conversation import (
+    ChatResponse,
+    process_chat_message,
+)
 
 app = FastAPI(
     title="ORBIT AI Diagnostic Service",
     description="LangGraph-powered AI reasoning service for Kubernetes closed-loop diagnosis and remediation",
-    version="0.1.0",
+    version="0.2.0",
 )
 
 # CORS middleware for local development
@@ -39,17 +52,24 @@ app.add_middleware(
 class HealthResponse(BaseModel):
     status: str = "UP"
     service: str = "orbit-ai-service"
-    version: str = "0.1.0"
-    model: str = "qwen2.5-coder:7b"
+    version: str = "0.2.0"
+    model: str = OLLAMA_MODEL
     ollamaReachable: bool = False
+    defaultProvider: Optional[str] = None
+
+
+class ProvidersResponse(BaseModel):
+    providers: List[ProviderInfo]
+    defaultProvider: Optional[str] = None
 
 
 class IntentRequest(BaseModel):
     query: str = Field(..., description="Natural language intent string")
+    providerId: Optional[str] = Field(default=None, description="Optional provider ID (ollama or openai)")
 
 
 class IntentResponse(BaseModel):
-    modelUsed: str = "fallback-rules"
+    modelUsed: str
     actionType: str
     targetService: str
     failureType: str
@@ -61,6 +81,7 @@ class IntentResponse(BaseModel):
 class DiagnoseRequest(BaseModel):
     incident: Dict[str, Any] = Field(..., description="Incident metadata (id, service, description)")
     evidence: Dict[str, Any] = Field(default_factory=dict, description="Collected telemetry bundle")
+    providerId: Optional[str] = Field(default=None, description="Optional provider ID (ollama or openai)")
 
 
 class DiagnosisDetailModel(BaseModel):
@@ -91,120 +112,75 @@ class SecurityFlagsModel(BaseModel):
 class DiagnoseResponse(BaseModel):
     modelUsed: str = "fallback-rules"
     diagnosis: DiagnosisDetailModel
-    recommendation: RecommendationModel
+    recommendation: Optional[RecommendationModel] = None
     agentTrace: List[AgentTraceStepModel]
     securityFlags: SecurityFlagsModel
+
+
+class AgentChatRequest(BaseModel):
+    serviceId: str = Field(..., description="Target service ID")
+    providerId: Optional[str] = Field(default=None, description="Configured provider ID (ollama or openai)")
+    conversationId: Optional[str] = Field(default=None, description="Existing conversation ID for follow-ups")
+    message: str = Field(..., description="Operator message")
+    evidence: Optional[Dict[str, Any]] = Field(default=None, description="Fresh evidence bundle from backend")
 
 
 # --- Endpoints ---
 
 @app.get("/ai/v1/health", response_model=HealthResponse)
 def health_check():
-    """Healthcheck endpoint probing Ollama reachability and model availability."""
+    """Healthcheck endpoint probing Ollama reachability and configured default provider."""
     is_reachable, _ = check_ollama_status(timeout_seconds=2.0)
     return HealthResponse(
         status="UP",
         service="orbit-ai-service",
-        version="0.1.0",
+        version="0.2.0",
         model=OLLAMA_MODEL,
         ollamaReachable=is_reachable,
+        defaultProvider=get_default_provider_id(),
+    )
+
+
+@app.get("/ai/v1/providers", response_model=ProvidersResponse)
+def get_providers():
+    """List configured AI providers without exposing any secrets."""
+    return ProvidersResponse(
+        providers=list_providers(),
+        defaultProvider=get_default_provider_id(),
     )
 
 
 @app.post("/ai/v1/intent", response_model=IntentResponse)
 def parse_intent(req: IntentRequest):
-    """Parse natural language operational intent into structured action and target service."""
-    # 1. Attempt LLM extraction via Ollama (qwen2.5-coder:7b)
-    llm_intent = run_llm_intent(req.query)
-    if llm_intent is not None:
-        return IntentResponse(
-            modelUsed=f"ollama/{OLLAMA_MODEL}",
-            actionType=llm_intent.actionType,
-            targetService=llm_intent.targetService,
-            failureType=llm_intent.failureType,
-            parameters=llm_intent.parameters,
-            confidence=llm_intent.confidence,
-            reasoning=llm_intent.reasoning,
+    """Parse natural language operational intent using the selected AI provider.
+
+    Fails closed (HTTP 503) if the provider is unavailable or returns invalid output.
+    No hardcoded action fallbacks are used.
+    """
+    if not req.query or not req.query.strip():
+        raise HTTPException(status_code=400, detail="Query cannot be empty.")
+
+    try:
+        pid = resolve_provider_id(req.providerId)
+    except ProviderUnavailableError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+    llm_intent = run_llm_intent(req.query, provider_id=pid)
+    if llm_intent is None:
+        raise HTTPException(
+            status_code=503,
+            detail=f"AI provider '{pid}' is unavailable or returned invalid structured output. Failing closed.",
         )
 
-    # 2. Resilient Rule-Based Parser Fallback
-    text = req.query.strip().lower()
-
-    # Target service extraction
-    service = "orders"
-    if "payment" in text:
-        service = "payments"
-    elif "inventory" in text:
-        service = "inventory"
-    elif "order" in text:
-        service = "orders"
-    elif "gateway" in text:
-        service = "api-gateway"
-
-    # Action and failure extraction
-    if "scale" in text or "replica" in text or "traffic" in text or "load" in text:
-        match = re.search(r"(\d+)\s*(?:replicas?|pods?)", text)
-        replicas = int(match.group(1)) if match else 3
-        return IntentResponse(
-            modelUsed="fallback-rules",
-            actionType="SCALE",
-            targetService=service,
-            failureType="HighLatency",
-            parameters={"serviceId": f"svc-{service}", "replicas": replicas},
-            confidence=0.92,
-            reasoning=f"Parsed scaling intent for '{service}' with target replicas={replicas}.",
-        )
-    elif "oom" in text or "memory" in text or "killed" in text:
-        return IntentResponse(
-            modelUsed="fallback-rules",
-            actionType="SCALE",
-            targetService=service,
-            failureType="OOMKilled",
-            parameters={"serviceId": f"svc-{service}", "replicas": 3},
-            confidence=0.94,
-            reasoning=f"Detected OOMKilled failure on '{service}', scaling to relieve memory load.",
-        )
-    elif "image" in text or "pull" in text or "tag" in text or "registry" in text:
-        return IntentResponse(
-            modelUsed="fallback-rules",
-            actionType="ROLLBACK",
-            targetService=service,
-            failureType="ImagePullBackOff",
-            parameters={"serviceId": f"svc-{service}", "targetRevision": 1},
-            confidence=0.95,
-            reasoning=f"Detected ImagePullBackOff on '{service}', planning rollback to revision 1.",
-        )
-    elif "rollback" in text or "revert" in text or "previous" in text:
-        return IntentResponse(
-            modelUsed="fallback-rules",
-            actionType="ROLLBACK",
-            targetService=service,
-            failureType="CrashLoopBackOff",
-            parameters={"serviceId": f"svc-{service}", "targetRevision": 1},
-            confidence=0.90,
-            reasoning=f"Parsed rollback request for '{service}'.",
-        )
-    elif "restart" in text or "bounce" in text:
-        return IntentResponse(
-            modelUsed="fallback-rules",
-            actionType="RESTART",
-            targetService=service,
-            failureType="TransientError",
-            parameters={"serviceId": f"svc-{service}"},
-            confidence=0.88,
-            reasoning=f"Parsed restart request for '{service}'.",
-        )
-    else:
-        # Default assumption: crash investigation
-        return IntentResponse(
-            modelUsed="fallback-rules",
-            actionType="ROLLBACK",
-            targetService=service,
-            failureType="CrashLoopBackOff",
-            parameters={"serviceId": f"svc-{service}", "targetRevision": 1},
-            confidence=0.85,
-            reasoning=f"Inferred crash diagnostic intent on '{service}', proposing rollback investigation.",
-        )
+    return IntentResponse(
+        modelUsed=get_provider_model_name(pid),
+        actionType=llm_intent.actionType,
+        targetService=llm_intent.targetService,
+        failureType=llm_intent.failureType,
+        parameters=llm_intent.parameters,
+        confidence=llm_intent.confidence,
+        reasoning=llm_intent.reasoning,
+    )
 
 
 @app.post("/ai/v1/diagnose", response_model=DiagnoseResponse)
@@ -222,6 +198,7 @@ def diagnose_incident(req: DiagnoseRequest):
         "recommendation": None,
         "agentTrace": [],
         "modelUsed": None,
+        "provider_id": req.providerId,
     }
 
     try:
@@ -231,16 +208,33 @@ def diagnose_incident(req: DiagnoseRequest):
 
     diagnosis = final_state.get("diagnosis")
     recommendation = final_state.get("recommendation")
-    if not diagnosis or not recommendation:
-        raise HTTPException(status_code=500, detail="Incomplete diagnosis or recommendation produced.")
+    if not diagnosis:
+        raise HTTPException(status_code=500, detail="Incomplete diagnosis produced.")
 
     return DiagnoseResponse(
         modelUsed=final_state.get("modelUsed", "fallback-rules"),
         diagnosis=DiagnosisDetailModel(**diagnosis),
-        recommendation=RecommendationModel(**recommendation),
+        recommendation=RecommendationModel(**recommendation) if recommendation else None,
         agentTrace=[AgentTraceStepModel(**step) for step in final_state.get("agentTrace", [])],
         securityFlags=SecurityFlagsModel(**final_state.get("securityFlags", {
             "promptInjectionDetected": False,
             "sanitizedInputs": [],
         })),
     )
+
+
+@app.post("/ai/v1/agent/chat", response_model=ChatResponse)
+def agent_chat(req: AgentChatRequest):
+    """Read-only bounded conversational investigation endpoint."""
+    try:
+        return process_chat_message(
+            service_id=req.serviceId,
+            provider_id=req.providerId,
+            conversation_id=req.conversationId,
+            message=req.message,
+            evidence=req.evidence,
+        )
+    except ProviderUnavailableError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
