@@ -205,3 +205,35 @@
 - **Rationale:** Preserve the recorded history and make its chronological interpretation explicit after an attempted reorder was blocked by review.
 - **Verification:** Confirmed the focused acceptance result was 64/64 at 21:03:40 IST and the full backend suite was 92/92 at 20:57:12 IST. The staged checkpoint list contains only plan/Phase 0 allowlisted files; no `docs/` or temporary cookie files are staged.
 - **Known limits:** Other unrelated changes remain unstaged in the checkpoint branch working tree.
+
+### 2026-11-28 — Cluster Target Onboarding UI (Phase 1 UI, worktree `ORBIT-cluster-target-ui-v2`)
+
+- **Changed files:** 
+  - `frontend/src/pages/ClusterTargetsPage.tsx` (new)
+  - `frontend/src/pages/ClusterTargetsPage.test.tsx` (new)
+  - `frontend/src/components/clusterTarget/ClusterTargetModal.tsx` (new)
+  - `frontend/src/components/clusterTarget/ClusterTargetModal.test.tsx` (new)
+  - `frontend/src/services/api/types.ts` (added ClusterTarget DTOs)
+  - `frontend/src/services/api/orbitApi.ts` (added cluster target methods)
+  - `frontend/src/services/api/httpApi.ts` (added HTTP implementations)
+  - `frontend/src/services/mock/mockApi.ts` (added mock implementations)
+  - `frontend/src/App.tsx` (added route `/projects/:projectId/cluster-targets`)
+  - `frontend/src/components/AppShell.tsx` (added navigation link)
+  - `STATUS.md` (updated)
+  - `ORBIT_IMPLEMENTATION_LOG_2026-11-27.md` (this entry)
+- **Change:** Implemented the project-admin Cluster Target management/onboarding UI following the backend contract at `/api/v1/projects/{projectId}/cluster-targets` (base SHA `7b37cf271d4a943ac70184c2fed16a16c9845042`):
+  - List page (`ClusterTargetsPage.tsx`) following `ServicesPage.tsx` pattern: table with Name, Context, Credential Ref, Allowed Namespaces, Status (Enabled/Disabled badges), Actions (Edit, Enable/Disable); empty/loading/error states; "Add Cluster Target" button
+  - Create/edit modal (`ClusterTargetModal.tsx`) following `RegisterServiceModal.tsx` pattern: Name, Context Name, Credential Reference, Allowed Namespaces (comma-separated), Enabled checkbox (edit only); client-side validation for all required fields; `novalidate` form for custom error display; secret-safe hint text
+  - API types: `ClusterTarget`, `ClusterTargetListResponse`, `CreateClusterTargetRequest`, `UpdateClusterTargetRequest`
+  - `OrbitApi` + `httpApi` + `mockApi` implementations for GET/POST/PUT cluster targets
+  - Route in `App.tsx`; navigation in `AppShell.tsx` under Services section
+  - **Security:** Never displays kubeconfig contents or secrets; `credentialRef` shown as reference only with hint "Reference to a kubeconfig secret stored in the backend vault. The secret contents are never returned to the UI"
+  - **Authorization:** Handles 403 Forbidden when user lacks PROJECT_ADMIN; shows error in modal
+  - **No simulated states:** No fake cluster-health or connection-success indicators; live mode truthful
+- **Rationale:** Deliver the Phase 1 Cluster Target onboarding UI per backend contract and UI/UX requirements, using established patterns and safety constraints.
+- **Verification:** 
+  - Frontend `npm test` → 157 tests passed (30 new focused tests for ClusterTargetsPage + ClusterTargetModal)
+  - Frontend `npm run build` → only pre-existing TypeScript errors in unrelated files (EvidenceSection, RegisterServiceModal, ServiceDetailsPage, mock data); no errors in new code
+  - Frontend `npm run lint` → clean (exit 0)
+  - Backend contract verified at base SHA: 141 tests, 0 failures
+- **Known limits:** Build has pre-existing TypeScript errors in unrelated files not modified by this work. End-to-end live Kind mutation and full-stack Compose workflows remain Phase 0/1 gates.

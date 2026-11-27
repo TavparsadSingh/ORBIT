@@ -25,20 +25,22 @@
 - Source review found Phase 0 safety gaps: execution can default unknown action types to rollback, parse invalid parameters permissively, and skip fresh policy evaluation; approval lookup can fall back to the last record. The plan prioritizes these before live mutation verification.
 - Read-only runtime checks confirmed deployed service-account RBAC. A temporary k8s-profile backend run verified live HTTP health for three registered services without cluster mutations. The Ollama model pull and 20-prompt direct screening completed; no AI-service integration is verified. No implementation code changed in this work slice.
 
-## Latest Work — 2026-11-27
+## Latest Work — 2026-11-28
 
-- Compared the current backend, Compose, AI, frontend, Kubernetes client, evaluation path, and prior verification against the relevant frozen `docs/` intent; read the docs without editing them.
-- Created `ORBIT_GAP_ANALYSIS_2026-11-27.md` and updated the whole-system plan with explicit live/mock dashboard, dependency readiness, Compose `postgres,k8s` wiring, Prometheus routing, configured local-model availability, Kubernetes client/server compatibility, and end-to-end verification gates.
-- Round 4 EGM readiness, codebase, and style reviews completed. Their findings and plan resolutions are documented in `goldfish_review_report.md`; no implementation source or tests have changed.
-- Round 5 fresh-context EGM review found no unresolved Blocker/Major findings; two style Nits were corrected. The operator selected accept-and-proceed at the EGM cap; Phase 0 implementation is authorized and underway.
-- Focused backend test recheck reproduced the malformed-health refresh defect in isolation (100 reads; expected 1); detailed command/result added to `ORBIT_VERIFICATION_2026-11-26.md`. No application code changed.
-- Full backend suite recheck passed 70/71 with the same isolated health-refresh defect; result recorded in verification artifacts.
-- Phase 0 health-refresh fix added a separate attempt cooldown and recovery regression test; adapter suite passed 25/25 and full backend suite passed 72/72. No live Kind validation has run after the change.
-- Phase 0 canonical action/approval UUID lookup and full-ID response formats are being implemented; the existing auth integration test was updated and its path added to the plan allowlist before testing.
-- Phase 0 action approval fingerprints/transaction outcomes, exact allow-listed action validation, execution roles, and regression coverage implemented; focused approval tests passed 22/22 and full backend suite later passed 87/87.
-- Persisted post-action verification now requires a valid observation timestamp newer than execution, records source/action/checks/time in `execution_result`, and incident detail renders the saved record. Focused action/detail/runtime tests passed 41/41.
-- Live Kind read-only verification succeeded for three seeded workloads. It exposed a contradictory refresh-progress reason on fresh HEALTHY snapshots; that was fixed and covered by 26/26 adapter tests and the 87/87 full suite.
-- PostgreSQL 17.11 clean-database Flyway V1–V4 and Hibernate schema validation passed in a disposable container; H2 is still the database for API persistence tests. Phase 0 now includes a persistence-failure rollback test and rollback-history rejection tests; approved mutation/post-action verification end to end remains unverified. Runtime readiness remains liveness-only. Containerized kubectl/server skew, full stack, AI integration, generic target registration, and cloud support are not verified. The Windows JVM `Asia/Calcutta` timezone alias failed PostgreSQL connection startup; the migration smoke passed with UTC and this local startup edge needs a planned fix.
+- **Cluster Target Onboarding UI implemented and verified** in worktree `ORBIT-cluster-target-ui-v2` on branch `agent/orbit-cluster-target-ui-v2` (base SHA `7b37cf271d4a943ac70184c2fed16a16c9845042`):
+  - Created `ClusterTargetsPage.tsx` following `ServicesPage.tsx` pattern: table list with Name, Context, Credential Ref, Allowed Namespaces, Status (Enabled/Disabled badges), Actions (Edit, Enable/Disable); empty state; loading state; "Add Cluster Target" button
+  - Created `ClusterTargetModal.tsx` following `RegisterServiceModal.tsx` pattern: create/edit modal with Name, Context Name, Credential Reference, Allowed Namespaces (comma-separated), Enabled checkbox (edit only); client-side validation for all required fields; `novalidate` form to show custom validation errors
+  - Added route `/projects/:projectId/cluster-targets` in `App.tsx`
+  - Added navigation link in `AppShell.tsx` for Cluster Targets under Services section
+  - Implemented API types: `ClusterTarget`, `ClusterTargetListResponse`, `CreateClusterTargetRequest`, `UpdateClusterTargetRequest` in `types.ts`
+  - Implemented `OrbitApi` methods: `getClusterTargets`, `createClusterTarget`, `updateClusterTarget` with `httpApi` and `mockApi` implementations
+  - **Security**: Never displays kubeconfig contents or secrets; credentialRef shown as reference only with hint text "Reference to a kubeconfig secret stored in the backend vault. The secret contents are never returned to the UI"
+  - **Authorization**: Respects 403 Forbidden when user lacks PROJECT_ADMIN; shows error in modal
+  - **No simulated states**: No fake cluster-health or connection-success indicators; live mode truthful
+  - **Tests**: 30 focused tests covering listing, create/update flows, validation (empty fields, no namespaces), error handling (API errors, 403), secret-safe rendering, and access denial — all passing (157 tests total)
+  - **Build**: `npm run build` — only pre-existing TypeScript errors in unrelated files (EvidenceSection, RegisterServiceModal, ServiceDetailsPage, mock data); no errors in new code
+  - **Lint**: `npm run lint` — clean (exit 0)
+  - **Verification**: Frontend `npm test` → 157 passed; Backend contract verified at base SHA (141 tests, 0 failures)
 
 ## Recent Changes
 

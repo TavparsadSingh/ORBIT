@@ -42,6 +42,9 @@ export function AppShell() {
           <NavLink to="/services" className={({ isActive }) => (isActive ? 'navlink navlink-active' : 'navlink')}>
             Services
           </NavLink>
+          <NavLink to="/projects/project-1/cluster-targets" className={({ isActive }) => (isActive ? 'navlink navlink-active' : 'navlink')}>
+            Cluster Targets
+          </NavLink>
           <NavLink to="/incidents" className={({ isActive }) => (isActive ? 'navlink navlink-active' : 'navlink')}>
             Incidents
           </NavLink>

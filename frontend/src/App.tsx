@@ -3,6 +3,7 @@ import { AuthProvider } from './auth/AuthProvider'
 import { RequireAuth } from './auth/RequireAuth'
 import { AppShell } from './components/AppShell'
 import { ThemeProvider } from './theme/ThemeProvider'
+import ClusterTargetsPage from './pages/ClusterTargetsPage'
 import DashboardPage from './pages/DashboardPage'
 import EvaluationPage from './pages/EvaluationPage'
 import IncidentDetailsPage from './pages/IncidentDetailsPage'
@@ -30,6 +31,7 @@ export default function App() {
                 <Route path="dashboard" element={<DashboardPage />} />
                 <Route path="services" element={<ServicesPage />} />
                 <Route path="services/:serviceId" element={<ServiceDetailsPage />} />
+                <Route path="projects/:projectId/cluster-targets" element={<ClusterTargetsPage />} />
                 <Route path="incidents" element={<IncidentsPage />} />
                 <Route path="incidents/:incidentId" element={<IncidentDetailsPage />} />
                 <Route path="evaluation" element={<EvaluationPage />} />
