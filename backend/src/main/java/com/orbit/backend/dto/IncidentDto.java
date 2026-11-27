@@ -388,6 +388,8 @@ public class IncidentDto {
         private String status; // SUCCESS, FAILED, INCONCLUSIVE
         private Map<String, String> checks;
         private String actionId;
+        private String source;
+        private String observedAt;
         private String startedAt;
         private String completedAt;
 
@@ -409,6 +411,10 @@ public class IncidentDto {
         public void setChecks(Map<String, String> checks) { this.checks = checks; }
         public String getActionId() { return actionId; }
         public void setActionId(String actionId) { this.actionId = actionId; }
+        public String getSource() { return source; }
+        public void setSource(String source) { this.source = source; }
+        public String getObservedAt() { return observedAt; }
+        public void setObservedAt(String observedAt) { this.observedAt = observedAt; }
         public String getStartedAt() { return startedAt; }
         public void setStartedAt(String startedAt) { this.startedAt = startedAt; }
         public String getCompletedAt() { return completedAt; }

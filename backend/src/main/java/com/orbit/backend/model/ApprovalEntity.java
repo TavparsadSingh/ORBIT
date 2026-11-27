@@ -33,6 +33,12 @@ public class ApprovalEntity {
     @Column(name = "comment", columnDefinition = "TEXT")
     private String comment;
 
+    @Column(name = "approved_fingerprint", columnDefinition = "TEXT")
+    private String approvedFingerprint;
+
+    @Column(name = "fingerprint_version")
+    private Integer fingerprintVersion;
+
     public ApprovalEntity() {}
 
     public ApprovalEntity(UUID id, UUID actionId, UUID incidentId) {
@@ -66,4 +72,10 @@ public class ApprovalEntity {
 
     public String getComment() { return comment; }
     public void setComment(String comment) { this.comment = comment; }
+
+    public String getApprovedFingerprint() { return approvedFingerprint; }
+    public void setApprovedFingerprint(String approvedFingerprint) { this.approvedFingerprint = approvedFingerprint; }
+
+    public Integer getFingerprintVersion() { return fingerprintVersion; }
+    public void setFingerprintVersion(Integer fingerprintVersion) { this.fingerprintVersion = fingerprintVersion; }
 }

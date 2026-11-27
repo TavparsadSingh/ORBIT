@@ -128,7 +128,7 @@ class AuthControllerTest {
         approvalRepository.save(approval);
 
         Cookie session = rotatedSessionFor(viewer);
-        String approvalRef = "app-" + approval.getId().toString().substring(0, 8);
+        String approvalRef = "app-" + approval.getId();
 
         mockMvc.perform(post("/api/v1/approvals/" + approvalRef + "/approve")
                         .cookie(session)
@@ -186,7 +186,7 @@ class AuthControllerTest {
         actionRepository.save(action);
 
         Cookie session = rotatedSessionFor(operator);
-        String actionRef = "action-" + action.getId().toString().substring(0, 8);
+        String actionRef = "action-" + action.getId();
 
         mockMvc.perform(post("/api/v1/actions/" + actionRef + "/execute").cookie(session))
                 .andExpect(status().isForbidden())

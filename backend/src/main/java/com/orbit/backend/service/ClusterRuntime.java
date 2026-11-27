@@ -2,6 +2,8 @@ package com.orbit.backend.service;
 
 import java.util.Collection;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 /**
  * Pluggable cluster execution and evidence collection interface.
@@ -11,9 +13,23 @@ import java.util.Map;
  */
 public interface ClusterRuntime {
 
+    record RollbackHistory(int currentRevision, Set<Integer> availableRevisions) {
+        public RollbackHistory {
+            availableRevisions = Set.copyOf(availableRevisions);
+        }
+    }
+
     Collection<ClusterRuntimeService.ClusterWorkload> getAllWorkloads();
 
     ClusterRuntimeService.ClusterWorkload getWorkload(String serviceId);
+
+    /** Returns current health from the selected runtime, never persisted registration status. */
+    ServiceHealthSnapshot getHealthSnapshot(String serviceId);
+
+    /** Freshly observed revision history; empty means history could not be verified. */
+    default Optional<RollbackHistory> getRollbackHistory(String serviceId) {
+        return Optional.empty();
+    }
 
     /**
      * Registers a workload ORBIT may operate on.

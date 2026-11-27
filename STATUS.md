@@ -2,85 +2,45 @@
 
 ## Current State
 
-- **Phase**: Phase 3 — Final Integration, Pluggable K8s Adapter, Live Evaluation Lab & Demo Readiness
-- **Milestone**: Full-Stack Demonstration Prototype & Evaluation Lab (Class-Demo Ready)
-- **Status**: Operational across all 4 tiers (AI Service, Control Plane Backend, React Frontend, Kubernetes/Evaluation Tier)
-- **Verification**: 195 automated tests passing (8 Python pytest, 63 Java JUnit, 124 React Vitest), 0 lint errors, production build clean
+- **Phase**: Phase 0 acceptance checks passed on 2026-11-27; Phase 1 is next. EGM Round 5 had no unresolved Blocker/Major findings; the operator explicitly selected at-cap accept-and-proceed. The approval fingerprint/transaction boundary, strict action validation, full UUID IDs, role checks, health cooldown, and persisted fresh verification path are implemented. This closes the Phase 0 gates only; whole-system readiness remains unproven.
+- **Milestone**: Usable Kubernetes control plane for compatible registered workloads on local and cloud-managed Kubernetes.
+- **Status**: Prototype with simulator and live Kubernetes adapters; broader multi-target usability, conversational local agent, and deployment hardening remain incomplete.
+- **Verification (latest evidence 2026-11-27)**: Phase 0 focused acceptance suite passed 64/64, 0 failures/errors/skips at 21:03:40 IST; full backend suite passed 92/92 at 20:57:12 IST. Focused action/auth tests passed 20/20 (20:56:14 IST), including denial of VIEWER and missing-principal requests to state-changing verification. PostgreSQL 17.11 clean-schema Flyway V1–V4 plus Hibernate validation passed. The authenticated Kind health read is recorded below. Earlier malformed-health baseline was 70/71 with 100 reads where 1 was expected; the cooldown regression now passes.
+- **Runtime check (2026-11-27)**: Docker 29.9.3; Kind context `kind-orbit-cluster`, Kubernetes v1.37.0, all three nodes Ready, namespace `orbit-demo` Active. Host kubectl v1.36.1. Temporary host backend using `k8s` profile and in-memory H2 returned `/api/v1/health=UP`; authenticated service listing reported orders/payments/inventory HEALTHY from KUBERNETES, each 2/2 with fresh timestamps, `stale=false`, and null reason. No cluster mutations; process stopped. Older Compose observations and model screening are recorded below and in the verification artifact.
+- **Not verified**: Full-stack workflow, cloud Kubernetes, or AI-service integration of the local model. Direct Ollama inference and a read-only tool-call proposal were observed; the model did not execute tools.
+- **Plan**: See [ORBIT_WHOLE_SYSTEM_EGM_PLAN_2026-11-26.md](ORBIT_WHOLE_SYSTEM_EGM_PLAN_2026-11-26.md), [ORBIT_GAP_ANALYSIS_2026-11-27.md](ORBIT_GAP_ANALYSIS_2026-11-27.md), [ORBIT_VERIFICATION_2026-11-26.md](ORBIT_VERIFICATION_2026-11-26.md), and [ORBIT_IMPLEMENTATION_LOG_2026-11-27.md](ORBIT_IMPLEMENTATION_LOG_2026-11-27.md). `docs/` remains untouched.
 
-## Completed Work
+## Latest Work — 2026-11-26
 
-- [x] Project documentation (21 specification documents in `docs/`)
-- [x] Architecture design and freeze (`docs/ARCHITECTURE.md`)
-- [x] Technology stack selection (`docs/TECH_STACK.md`)
-- [x] Decision log — 30 frozen decisions (`docs/DECISION_LOG.md`)
-- [x] MVP scope definition and freeze (`docs/PHASE_1_MVP_SPEC.md`)
-- [x] SRS definition (`docs/SRS_FIXED.md`)
-- [x] API/tool contracts (`docs/API_AND_TOOLS.md`)
-- [x] Database schema design (`docs/DATABASE_SCHEMA.md`)
-- [x] Agent specification (`docs/AGENT_SPECIFICATION.md`)
-- [x] Threat model (`docs/THREAT_MODEL.md`)
-- [x] Testing/evaluation plan (`docs/TESTING_AND_EVALUATION.md`)
-- [x] UI/UX requirements (`docs/UI_UX_REQUIREMENTS.md`)
-- [x] K8s operations spec (`docs/KUBERNETES_OPERATIONS.md`)
-- [x] Observability/evidence spec (`docs/OBSERVABILITY_AND_EVIDENCE.md`)
-- [x] Development roadmap (`docs/DEVELOPMENT_ROADMAP.md`)
-- [x] Master roadmap (`docs/ORBIT_MASTER_ROADMAP.md`)
-- [x] Phase 2 roadmap (`docs/PHASE_2.md`)
-- [x] Master reference report (`docs/ORBIT_Project_Master_Reference_Report_v1.0.md`)
-- [x] AGENTS.md — development instructions
-- [x] STATUS.md — this file
-- [x] Python AI Service (`ai-service/` on `:8000`):
-  - FastAPI app (`GET /ai/v1/health`, `POST /ai/v1/intent`, `POST /ai/v1/diagnose`)
-  - 4-node LangGraph state machine (`parse_context` → `analyze_evidence` → `synthesize_diagnosis` → `plan_remediation`)
-  - Local Ollama LLM integration (`qwen2.5-coder:7b` via `langchain-ollama` on `:11434`) with structured output enforcement (`json_schema`)
-  - Strict enforcement of Phase 1 tool allow-list (`restart_service`, `rollback_deployment`, `scale_service`)
-  - Untrusted telemetry sandboxing and prompt-injection defense sanitizer (`promptInjectionDetected`)
-  - Resilient automatic fallback to deterministic rule engine when Ollama is offline or times out (`25s`)
-  - 8/8 pytest passing (including live Ollama inference and offline fallback unit tests)
-- [x] Spring Boot Control Plane Backend (`backend/` on `:8080`):
-  - 9 JPA entities and repositories (Users, Projects, Services, Deployments, Incidents, Diagnoses, Actions, Approvals, AuditLogs)
-  - H2 file-backed runtime persistence at `backend/data/orbitdb.mv.db` (PostgreSQL compatibility mode); `ddl-auto: update`, `flyway.enabled: false`. The PostgreSQL/Flyway path is not active.
-  - BCrypt password encryption & HMAC-SHA256 JWT auth with HttpOnly cookie handling
-  - First-time login credential rotation gate (enforced server-side by `AuthInterceptor`)
-  - Pluggable `ClusterRuntime` interface with two implementations: `ClusterRuntimeService` (default in-JVM stateful simulation, `@Primary`, `@Profile("!k8s")`) and `KubernetesClusterAdapter` (`@Profile("k8s")`) issuing only bounded, allow-listed `kubectl` operations in `orbit-demo` (restart/rollback/scale 1–5) and failing closed (`503 KUBERNETES_UNAVAILABLE`, `INCONCLUSIVE` verification) without a cluster
-  - Evaluation API: `GET /api/v1/evaluation/results` (benchmark JSON, per-scenario breakdown, embedded fallback) and OPERATOR/ADMIN-only `POST /api/v1/evaluation/run` (standalone benchmark via the project venv, UTF-8 safe)
-  - Deterministic `PolicyEngine` (scale bounds 1–5, allow-list enforcement)
-  - Controlled execution layer (`restart_service`, `rollback_deployment`, `scale_service`) with mandatory post-action verification
-  - 3-valued verification outcome (`SUCCESS` / `FAILED` / `INCONCLUSIVE`) with `verifyMode` override (`AUTO`, `SIMULATE_FAILED`, `SIMULATE_INCONCLUSIVE`) and a persistence-aware `PERSISTENT_OOM` fault that survives remediation
-  - Role-restricted approvals (`OPERATOR` / `ADMIN`; `VIEWER` → `403 ROLE_NOT_AUTHORIZED`), unauthenticated `401`, unapproved execution `403 APPROVAL_REQUIRED`
-  - Live service summary telemetry (`cpuPercent`, `memoryUsageMb`, `memoryLimitMb`, `restartCount`, `readyReplicas`, `desiredReplicas`) for UI polling
-  - 31/31 JUnit tests passing
-- [x] React 19 Frontend (`frontend/` on `:5173`):
-  - Configured for real backend integration (`VITE_USE_MOCK=false`)
-  - Non-dismissible First-Login Credential Rotation Modal (`RotateCredentialsModal.tsx`)
-  - Dynamic Workload Registration Modal (`RegisterServiceModal.tsx`)
-  - Real-Time Fault Injection Simulator (`FaultInjector.tsx`)
-  - Low-Level System & AI Trace Inspector (`AiWireInspector.tsx`) — real LangGraph node trace, real `securityFlags`, and `INJECTION DEFUSED — Untrusted Telemetry Sandboxed` alert with the exact sanitized input paths
-  - Dark-first SRE console theme with persisted light/dark toggle (`localStorage` key `orbit-theme`, default `dark`)
-  - Live telemetry UI: `LIVE TELEMETRY • 3s` pill with pulsing dot + pause/resume polling of `GET /projects/{projectId}/services`, CPU/memory utilization bars, restart counters
-  - Terminal-style Kubernetes event and container log viewer with `ERROR` / `WARN` / `OOMKilled` / `BackOff` highlighting
-  - Single API abstraction for every call — `changeCredentials`, `createService`, `injectFault`, `getEvaluationResults`, `runEvaluationBenchmark` live in `OrbitApi` / `httpApi` / `mockApi`
-  - **Evaluation Lab** (`/evaluation`): dark-mode research dashboard with ORBIT-vs-baseline callouts, eight side-by-side metric bars, five-scenario breakdown, and a loading-state “Re-Run Live Benchmark (N=150 Trials)” action
-  - 124/124 Vitest tests passing (includes `httpApi` contract, mock evaluation, and Evaluation Lab tests), 0 oxlint warnings/errors, production build clean
-- [x] Launcher & Demo Orchestration:
-  - `start-orbit.ps1` one-command launcher with service healthcheck polling and automatic preference for `ai-service\.venv\Scripts\python.exe` (system `python` fallback)
-  - `stop-orbit.ps1` clean shutdown script
-  - `DEMO_SCRIPT.md` 8-scene live presentation script
-  - `TOMORROW_DEMO_AND_VIVA_GUIDE.md` 2-minute startup checklist, 7-minute click-by-click demo flow, and top-8 faculty viva answers
-  - E2E Playwright verification scripts (`frontend/tests/e2e/`)
+- Drafted a whole-system completion plan with explicit workload contract, safety invariants, implementation phases, acceptance gates, and verified/not-verified baseline.
+- Completed first EGM review with three fresh-context reviewers: 2 blockers, 7 distinct major gaps, and 2 nits. Operator selected auto-accept; all 11 fixes were applied. The second fresh-context audit found 7 distinct Major gaps; the operator directed resolution and all seven are now addressed in the plan. A third independent audit is underway. Implementation has not started.
+- Confirmed the existing Phase 1 scope documents remain narrower and frozen; the broader target is recorded as a proposed extension, not a silent rewrite.
+- Source review found Phase 0 safety gaps: execution can default unknown action types to rollback, parse invalid parameters permissively, and skip fresh policy evaluation; approval lookup can fall back to the last record. The plan prioritizes these before live mutation verification.
+- Read-only runtime checks confirmed deployed service-account RBAC. A temporary k8s-profile backend run verified live HTTP health for three registered services without cluster mutations. The Ollama model pull and 20-prompt direct screening completed; no AI-service integration is verified. No implementation code changed in this work slice.
 
-## Blockers
+## Latest Work — 2026-11-27
 
-- None
-
-## Next Recommended Tasks
-
-1. Run the live demonstration using `TOMORROW_DEMO_AND_VIVA_GUIDE.md` (and `DEMO_SCRIPT.md` for the longer version).
-2. Validate the `k8s` profile against a live Kind cluster using `infrastructure/kind/` + `infrastructure/k8s/rbac.yaml` (the adapter is implemented and unit-tested; the class demo uses the simulation).
-3. Integrate live Prometheus/Grafana scrapers and replace the H2 demo store with the PostgreSQL/Flyway path after reconciling `V1__initial_schema.sql` with the JPA entities.
+- Compared the current backend, Compose, AI, frontend, Kubernetes client, evaluation path, and prior verification against the relevant frozen `docs/` intent; read the docs without editing them.
+- Created `ORBIT_GAP_ANALYSIS_2026-11-27.md` and updated the whole-system plan with explicit live/mock dashboard, dependency readiness, Compose `postgres,k8s` wiring, Prometheus routing, configured local-model availability, Kubernetes client/server compatibility, and end-to-end verification gates.
+- Round 4 EGM readiness, codebase, and style reviews completed. Their findings and plan resolutions are documented in `goldfish_review_report.md`; no implementation source or tests have changed.
+- Round 5 fresh-context EGM review found no unresolved Blocker/Major findings; two style Nits were corrected. The operator selected accept-and-proceed at the EGM cap; Phase 0 implementation is authorized and underway.
+- Focused backend test recheck reproduced the malformed-health refresh defect in isolation (100 reads; expected 1); detailed command/result added to `ORBIT_VERIFICATION_2026-11-26.md`. No application code changed.
+- Full backend suite recheck passed 70/71 with the same isolated health-refresh defect; result recorded in verification artifacts.
+- Phase 0 health-refresh fix added a separate attempt cooldown and recovery regression test; adapter suite passed 25/25 and full backend suite passed 72/72. No live Kind validation has run after the change.
+- Phase 0 canonical action/approval UUID lookup and full-ID response formats are being implemented; the existing auth integration test was updated and its path added to the plan allowlist before testing.
+- Phase 0 action approval fingerprints/transaction outcomes, exact allow-listed action validation, execution roles, and regression coverage implemented; focused approval tests passed 22/22 and full backend suite later passed 87/87.
+- Persisted post-action verification now requires a valid observation timestamp newer than execution, records source/action/checks/time in `execution_result`, and incident detail renders the saved record. Focused action/detail/runtime tests passed 41/41.
+- Live Kind read-only verification succeeded for three seeded workloads. It exposed a contradictory refresh-progress reason on fresh HEALTHY snapshots; that was fixed and covered by 26/26 adapter tests and the 87/87 full suite.
+- PostgreSQL 17.11 clean-database Flyway V1–V4 and Hibernate schema validation passed in a disposable container; H2 is still the database for API persistence tests. Phase 0 now includes a persistence-failure rollback test and rollback-history rejection tests; approved mutation/post-action verification end to end remains unverified. Runtime readiness remains liveness-only. Containerized kubectl/server skew, full stack, AI integration, generic target registration, and cloud support are not verified. The Windows JVM `Asia/Calcutta` timezone alias failed PostgreSQL connection startup; the migration smoke passed with UTC and this local startup edge needs a planned fix.
 
 ## Recent Changes
 
+- 2026-11-19 — Study-notes documentation suite (12 books, `docs/study-notes/`, plus the plan in `docs/plans/`):
+  - **Created**: `00_MASTER_ARCHITECTURE_AND_STUDY_MAP.md`, `01_MODULES_AND_EVERY_FILE_NOTES.md`, `02_TECH_STACK_AND_WHY_WE_CHOSE_IT.md`, `03`–`09` (Docker/Compose, Kubernetes/Kind, Spring Boot/security, FastAPI/LangGraph/Ollama, React/TypeScript/Vite, PostgreSQL/Flyway, Prometheus/Grafana), `10_ORBIT_CONCEPTS_AND_ERROR_CATALOG.md`, `11_VIVA_AND_TEACHER_QA_BANK.md` (68 question→answer→proof entries).
+  - **Grounding**: every claim read from source; Book 2 manifest covers all 237 tracked files (verified: 0 missing); versions, ports, env vars, error codes and benchmark numbers quoted from the manifests and `tests/evaluation/results/latest_benchmark.json`.
+  - **Recorded honestly**: the default H2/Flyway-off path vs the `postgres` profile, the risk level constant, policy not re-run at execute, the rollback upper-bound `TODO`, `simulate-policy` lacking a role gate, four untransactional approve writes, `INTERNAL_SERVER_ERROR` exposing `getMessage()`, and the V2 `NOT NULL` migration hazards.
+  - **Verified**: 12 files present, code fences balanced, no `...` placeholders, no `TBD`, `git ls-files` manifest complete.
+  - **Not changed**: no application source, no tests, no `docs/` specification files.
 - 2026-10-05 — Initial status creation. No code changes yet.
 - 2026-10-05 — Backend skeleton created and verified in `backend/` (Java 21, Spring Boot 3.5.16, Maven): `GET /api/v1/health`, `mvn test` 2/2 pass, jar startup + health endpoint HTTP 200 verified.
 - 2026-10-05 — Git repository initialized (`main` branch); root `.gitignore` created (Java/Maven, IDE, Node, Python, venvs, secrets/`.env` with `.env.example` exception, logs, OS files, Docker local overrides, build output). Verified: `git status`, `git check-ignore`, `git add -n .` (34 files would stage, zero build/secret artifacts). No commit made — documentation does not require an initial commit at this stage.
@@ -130,6 +90,7 @@ All decisions are frozen in `docs/DECISION_LOG.md`. Key highlights:
 
 ## Last Updated
 
+- 2026-11-19 — Study-notes documentation suite (`docs/study-notes/`): twelve books, ~5,500 lines, covering the master architecture map, every tracked file, the tech stack with rejected alternatives, seven standalone technology handbooks, the concepts/error catalogue, and a 68-entry viva Q&A bank with per-question codebase proofs. No application, test, or specification file was modified.
 - 2026-11-18 — Phase 3 Final Integration, Pluggable K8s Adapter, Evaluation Lab & Demo Readiness (`feat(phase-3)`):
   - **Workstream 3A (Hygiene & docs)**: working tree reconciled; single unified Phase 1+2+3 snapshot in `STATUS.md`; new `PHASE_3_FINAL_CHECKLIST.md`.
   - **Workstream 3B (Pluggable runtime)**: extracted `ClusterRuntime`; `ClusterRuntimeService` is `@Primary @Profile("!k8s")`; new `KubernetesClusterAdapter` (`@Profile("k8s")`) performs bounded, namespace-scoped, allow-listed `kubectl` operations (restart/rollback/scale 1–5) with 8 s timeout, no shell, fail-closed `503 KUBERNETES_UNAVAILABLE` and `INCONCLUSIVE` verification. Unit-tested through a stubbed `kubectl` seam (7 tests).
@@ -159,7 +120,7 @@ All decisions are frozen in `docs/DECISION_LOG.md`. Key highlights:
   - **Task 8**: Updated `scripts/load_test.py` with `--orbit-url`, `--username`, `--password` flags; authenticated incident creation via `POST /api/v1/auth/login` with `CookieJar` when `--trigger-orbit-incident` used.
   - **Task 8**: Updated `tests/evaluation/system_c_orbit.py` for live mode driving real Spring Boot control-plane loop (`login` → `inject-fault` → `diagnose` → `approve` → `execute` → `verify`) against `http://localhost:8080`, recording real MTTD/MTTR wall-clock durations; `--mode standalone` labeled as deterministic simulation.
   - Added/update unit tests: `IncidentController` preserving AI structured recommendation, `ActionController` 404/409 behaviors, `PolicyEngine` blocking invalid targetRevision, `KubernetesClusterAdapter` parsing real evidence shapes; total 63 new/updated tests.
-- [x] Project documentation (21 specification documents in `docs/`)
+- [x] Project documentation (18 specification documents in `docs/`, plus 6 demo screenshots and 2 plans)
 - [x] Architecture design and freeze (`docs/ARCHITECTURE.md`)
 - [x] Technology stack selection (`docs/TECH_STACK.md`)
 - [x] Decision log — 30 frozen decisions (`docs/DECISION_LOG.md`)
@@ -185,11 +146,14 @@ All decisions are frozen in `docs/DECISION_LOG.md`. Key highlights:
 
 ## Next AI Agent Task
 
+**Source-vs-spec review:** See `IMPLEMENTATION_VS_SPEC.md`. Prior test counts below have not been independently re-verified in the current environment.
+
 **All Tasks 5-10 complete.** The ORBIT Live MVP is now fully closed-loop:
 
 - **Completed**: AI recommendation plumbing from `POST /ai/v1/diagnose` through `IncidentController` with structured `tool`/`parameters`/`reason` preservation, PolicyEngine validation, and safety guard enforcement
 - **Completed**: Real K8s evidence gathering via `KubernetesClusterAdapter` with kubectl argv-only ProcessBuilder (SEC-07) and Prometheus fallback
 - **Completed**: Safety guards in `ActionController` (404 for unknown actionId, 409 for non-EXECUTED verification) and `PolicyEngine` (targetRevision bounds for ROLLBACK)
-- **Completed**: Database migration `V2__reconcile_entities.sql` reconciling all JPA entities; `application-postgres.yml` with fail-closed JWT_SECRET/DB_PASSWORD
+- **Completed**: Database migration `V2__reconcile_entities.sql` reconciling all JPA entities; `application-postgres.yml` with fail-closed JWT_SECRET/DB_PASSWORD. `V3__align_json_columns_with_entities.sql` (working tree) now converts the six `JSONB` payload columns to `TEXT` so `ddl-auto: validate` passes.
 - **Completed**: Authenticated live load test (`scripts/load_test.py`) and evaluation live mode (`system_c_orbit.py`) with real control-plane loop
-- **Next**: Launch full-stack demo with `start-orbit.ps1` and follow `TOMORROW_DEMO_AND_VIVA_GUIDE.md`; validate `k8s` profile against Kind cluster and live Prometheus scraping; consider PostgreSQL/Flyway path migration after V1/V2 reconciliation verification
+- **Completed**: Twelve-book study-notes suite in `docs/study-notes/` (architecture map, file manifest, tech stack, seven technology handbooks, concepts/error catalogue, 68-entry viva bank)
+- **Next**: Launch full-stack demo with `start-orbit.ps1` and follow `TOMORROW_DEMO_AND_VIVA_GUIDE.md`; validate `k8s` profile against Kind cluster and live Prometheus scraping; activate the `postgres` profile (V1 → V2 → V3) and commit the pending config fixes

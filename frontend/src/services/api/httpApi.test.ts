@@ -74,6 +74,9 @@ describe('httpApi contract', () => {
             name: 'orders',
             namespace: 'orbit-demo',
             status: 'HEALTHY',
+            source: 'KUBERNETES',
+            observedAt: '2026-11-26T10:00:00Z',
+            stale: false,
             cpuPercent: 21,
             memoryUsageMb: 220,
             memoryLimitMb: 512,
@@ -89,6 +92,8 @@ describe('httpApi contract', () => {
     expect(init.method).toBe('GET')
     expect(init.body).toBeUndefined()
     expect(result.services[0].cpuPercent).toBe(21)
+    expect(result.services[0].source).toBe('KUBERNETES')
+    expect(result.services[0].observedAt).toBe('2026-11-26T10:00:00Z')
   })
 
   it('createService POSTs a workload registration payload', async () => {

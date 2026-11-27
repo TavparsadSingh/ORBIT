@@ -5,11 +5,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orbit.backend.dto.ApiException;
 import com.orbit.backend.service.ClusterRuntimeService;
 import com.orbit.backend.service.KubernetesClusterAdapter;
+import com.orbit.backend.service.ServiceHealthSnapshot;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -89,6 +92,30 @@ class KubernetesClusterAdapterTest {
             3         kubectl set image deployment/orders-service orders=orbit/orders-service:v2
             """;
 
+    private static final String HEALTH_LIST_JSON = """
+            {
+              "kind": "List",
+              "items": [
+                {
+                  "kind": "Deployment",
+                  "metadata": {"name": "orders-service", "namespace": "orbit-demo", "generation": 3},
+                  "spec": {"replicas": 2},
+                  "status": {"observedGeneration": 3, "availableReplicas": 2}
+                },
+                {
+                  "kind": "Pod",
+                  "metadata": {"name": "orders-service-a", "namespace": "orbit-demo", "labels": {"app": "orders-service"}},
+                  "status": {"conditions": [{"type": "Ready", "status": "True"}], "containerStatuses": [{"name": "orders", "ready": true, "restartCount": 1}]}
+                },
+                {
+                  "kind": "Pod",
+                  "metadata": {"name": "orders-service-b", "namespace": "orbit-demo", "labels": {"app": "orders-service"}},
+                  "status": {"conditions": [{"type": "Ready", "status": "True"}], "containerStatuses": [{"name": "orders", "ready": true, "restartCount": 0}]}
+                }
+              ]
+            }
+            """;
+
     /** Simulates a reachable (or unreachable) cluster for the bounded command seam. */
     private static class StubAdapter extends KubernetesClusterAdapter {
         private final boolean available;
@@ -97,6 +124,9 @@ class KubernetesClusterAdapterTest {
         private final String eventsJson;
         private final String rolloutHistoryText;
         private final List<List<String>> invocations = new CopyOnWriteArrayList<>();
+        private String healthJson = HEALTH_LIST_JSON;
+        private CountDownLatch healthCommandStarted;
+        private CountDownLatch healthCommandRelease;
 
         StubAdapter(boolean available) {
             this(available, AVAILABLE_DEPLOYMENT_JSON);
@@ -121,6 +151,18 @@ class KubernetesClusterAdapterTest {
             invocations.add(List.of(args));
             if (!available) {
                 return KubectlResult.failed("The connection to the server was refused");
+            }
+            if (args.length >= 2 && "get".equals(args[0]) && "deployment,pods".equals(args[1])) {
+                if (healthCommandStarted != null && healthCommandRelease != null) {
+                    healthCommandStarted.countDown();
+                    try {
+                        healthCommandRelease.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return KubectlResult.failed("health read interrupted");
+                    }
+                }
+                return KubectlResult.ok(healthJson);
             }
             // deployment get (for verification)
             if (args.length >= 2 && "get".equals(args[0]) && "deployment".equals(args[1])) {
@@ -511,5 +553,123 @@ class KubernetesClusterAdapterTest {
         failed.registerWorkload("svc-progress", "orders-service", "orders-service", "orbit-demo",
                 "orbit/orders-service:v1.0.0", 2);
         assertEquals("FAILED", failed.verifyAction("svc-progress").get("status"));
+    }
+
+    @Test
+    void healthSnapshotUsesFreshKubernetesObservationAndDoesNotInventMetrics() throws Exception {
+        StubAdapter adapter = newAdapter(true);
+
+        ServiceHealthSnapshot snapshot = awaitSnapshot(adapter);
+
+        assertEquals("HEALTHY", snapshot.status());
+        assertEquals("KUBERNETES", snapshot.source());
+        assertNotNull(snapshot.observedAt());
+        assertEquals(2, snapshot.desiredReplicas());
+        assertEquals(2, snapshot.readyReplicas());
+        assertEquals(1, snapshot.restartCount());
+        assertNull(snapshot.cpuPercent());
+        assertNull(snapshot.memoryUsageMb());
+        assertEquals(1, adapter.allInvocations().stream()
+                .filter(args -> args.size() > 1 && "deployment,pods".equals(args.get(1))).count());
+    }
+
+    @Test
+    void healthSnapshotFailsClosedForMalformedResponse() throws Exception {
+        StubAdapter adapter = newAdapter(true);
+        adapter.healthJson = "{malformed";
+
+        ServiceHealthSnapshot snapshot = awaitSnapshot(adapter);
+
+        assertEquals("UNKNOWN", snapshot.status());
+        assertEquals("KUBERNETES", snapshot.source());
+        assertNull(snapshot.observedAt());
+        assertEquals(1, adapter.allInvocations().stream()
+                .filter(args -> args.size() > 1 && "deployment,pods".equals(args.get(1))).count());
+    }
+
+    @Test
+    void healthSnapshotRetriesMalformedResponseAfterAttemptCooldown() throws Exception {
+        StubAdapter adapter = newAdapter(true);
+        adapter.healthJson = "{malformed";
+
+        ServiceHealthSnapshot failed = awaitSnapshot(adapter);
+
+        assertEquals("UNKNOWN", failed.status());
+        assertNull(failed.observedAt());
+        assertEquals(1, healthReadCount(adapter));
+
+        adapter.healthJson = HEALTH_LIST_JSON;
+        Thread.sleep(3_050);
+
+        ServiceHealthSnapshot recovered = awaitSnapshot(adapter);
+
+        assertEquals("HEALTHY", recovered.status());
+        assertNotNull(recovered.observedAt());
+        assertEquals(2, healthReadCount(adapter));
+    }
+
+    @Test
+    void freshCachedHealthDoesNotExposeRefreshProgressAsUnavailableReason() throws Exception {
+        StubAdapter adapter = newAdapter(true);
+        ServiceHealthSnapshot observed = awaitSnapshot(adapter);
+        assertEquals("HEALTHY", observed.status());
+        assertNull(observed.reason());
+
+        Thread.sleep(3_050);
+        ServiceHealthSnapshot refreshing = adapter.getHealthSnapshot("svc-orders");
+
+        assertEquals("HEALTHY", refreshing.status());
+        assertNotNull(refreshing.observedAt());
+        assertFalse(refreshing.stale());
+        assertNull(refreshing.reason());
+    }
+
+    private long healthReadCount(StubAdapter adapter) {
+        return adapter.allInvocations().stream()
+                .filter(args -> args.size() > 1 && "deployment,pods".equals(args.get(1))).count();
+    }
+
+    @Test
+    void healthRegistrationRejectsNamespaceOutsideOrbitDemo() {
+        StubAdapter adapter = new StubAdapter(true);
+
+        assertThrows(IllegalArgumentException.class, () -> adapter.registerWorkload(
+                "svc-outside", "outside", "outside", "default", "orbit/outside:v1", 1));
+        assertTrue(adapter.allInvocations().isEmpty());
+    }
+
+    @Test
+    void healthRefreshCoalescesSameServiceAndCapsWorkersWithoutQueueing() throws Exception {
+        StubAdapter adapter = new StubAdapter(true);
+        adapter.healthCommandStarted = new CountDownLatch(4);
+        adapter.healthCommandRelease = new CountDownLatch(1);
+        for (int i = 0; i < 5; i++) {
+            adapter.registerWorkload("svc-" + i, "service-" + i, "service-" + i,
+                    "orbit-demo", "orbit/service:v1", 1);
+        }
+
+        adapter.getHealthSnapshot("svc-0");
+        adapter.getHealthSnapshot("svc-0");
+        for (int i = 1; i < 5; i++) {
+            adapter.getHealthSnapshot("svc-" + i);
+        }
+
+        assertTrue(adapter.healthCommandStarted.await(2, TimeUnit.SECONDS));
+        assertEquals(4, adapter.allInvocations().stream()
+                .filter(args -> args.size() > 1 && "deployment,pods".equals(args.get(1))).count());
+        assertEquals("health refresh capacity reached", adapter.getHealthSnapshot("svc-4").reason());
+        adapter.healthCommandRelease.countDown();
+    }
+
+    private ServiceHealthSnapshot awaitSnapshot(StubAdapter adapter) throws InterruptedException {
+        adapter.getHealthSnapshot("svc-orders");
+        for (int attempt = 0; attempt < 100; attempt++) {
+            Thread.sleep(10);
+            ServiceHealthSnapshot snapshot = adapter.getHealthSnapshot("svc-orders");
+            if (snapshot.observedAt() != null) {
+                return snapshot;
+            }
+        }
+        return adapter.getHealthSnapshot("svc-orders");
     }
 }

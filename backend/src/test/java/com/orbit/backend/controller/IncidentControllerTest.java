@@ -76,6 +76,53 @@ class IncidentControllerTest {
     }
 
     @Test
+    void incidentDetailDoesNotInventVerificationWhenNoRecordWasPersisted() {
+        UUID incidentId = UUID.randomUUID();
+        UUID serviceId = UUID.randomUUID();
+        IncidentEntity incident = new IncidentEntity(incidentId, "INC-009", UUID.randomUUID(), serviceId,
+                "OPERATOR", "CrashLoopBackOff", "Recovered", "RESOLVED");
+        when(incidentRepository.findByIncidentNumber("INC-009")).thenReturn(Optional.of(incident));
+        when(serviceRepository.findById(serviceId)).thenReturn(Optional.empty());
+        when(clusterRuntime.gatherEvidenceBundle(serviceId.toString())).thenReturn(Map.of());
+        when(actionRepository.findByIncidentId(incidentId)).thenReturn(Optional.empty());
+
+        var response = createController().getIncident("INC-009");
+
+        assertNull(response.getBody().getVerification());
+        verify(clusterRuntime, never()).verifyAction(anyString());
+        verify(clusterRuntime, never()).verifyAction(anyString(), anyString());
+    }
+
+    @Test
+    void incidentDetailReturnsPersistedVerificationEvidence() {
+        UUID incidentId = UUID.randomUUID();
+        UUID serviceId = UUID.randomUUID();
+        UUID actionId = UUID.randomUUID();
+        IncidentEntity incident = new IncidentEntity(incidentId, "INC-010", UUID.randomUUID(), serviceId,
+                "OPERATOR", "CrashLoopBackOff", "Recovered", "RESOLVED");
+        ActionEntity action = new ActionEntity(actionId, incidentId, null, "RESTART", serviceId,
+                "{}", "reason", "LOW", true, "VERIFIED", "PASSED", null, "ready");
+        action.setExecutionResult("{\"verification\":{\"verificationId\":\"verify-full-id\","
+                + "\"status\":\"SUCCESS\",\"checks\":{\"deploymentState\":\"AVAILABLE\"},"
+                + "\"actionId\":\"action-" + actionId + "\",\"source\":\"KUBERNETES\","
+                + "\"observedAt\":\"2026-11-27T15:00:00Z\"}}");
+        when(incidentRepository.findByIncidentNumber("INC-010")).thenReturn(Optional.of(incident));
+        when(serviceRepository.findById(serviceId)).thenReturn(Optional.empty());
+        when(clusterRuntime.gatherEvidenceBundle(serviceId.toString())).thenReturn(Map.of());
+        when(actionRepository.findByIncidentId(incidentId)).thenReturn(Optional.of(action));
+        when(approvalRepository.findByActionId(actionId)).thenReturn(Optional.empty());
+
+        var response = createController().getIncident("INC-010");
+
+        assertNotNull(response.getBody().getVerification());
+        assertEquals("verify-full-id", response.getBody().getVerification().getVerificationId());
+        assertEquals("KUBERNETES", response.getBody().getVerification().getSource());
+        assertEquals("2026-11-27T15:00:00Z", response.getBody().getVerification().getObservedAt());
+        verify(clusterRuntime, never()).verifyAction(anyString());
+        verify(clusterRuntime, never()).verifyAction(anyString(), anyString());
+    }
+
+    @Test
     void testGenerateRecommendationPreservesAiStructuredRecommendation() throws Exception {
         // Given: An incident with a diagnosis that contains AI structured recommendation
         UUID incId = UUID.randomUUID();

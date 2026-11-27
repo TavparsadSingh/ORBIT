@@ -21,6 +21,10 @@ import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -54,6 +58,9 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
     static final int MIN_REPLICAS = 1;
     static final int MAX_REPLICAS = 5;
     private static final long KUBECTL_TIMEOUT_SECONDS = 8;
+    private static final long HEALTH_REFRESH_COALESCE_MS = 3_000;
+    private static final long HEALTH_REFRESH_ATTEMPT_COOLDOWN_NANOS = TimeUnit.MILLISECONDS.toNanos(HEALTH_REFRESH_COALESCE_MS);
+    private static final long HEALTH_MAX_AGE_MS = 10_000;
     private static final int LOG_MAX_CHARS = 4000;
     private static final String PROMETHEUS_URL = System.getenv().getOrDefault("PROMETHEUS_URL", "http://localhost:9090");
 
@@ -70,6 +77,15 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
 
     // Shadow view of the deployments ORBIT is allowed to operate on.
     private final Map<String, ClusterRuntimeService.ClusterWorkload> workloadCache = new ConcurrentHashMap<>();
+    private final Map<String, ServiceHealthSnapshot> healthCache = new ConcurrentHashMap<>();
+    private final Map<String, FutureTask<Void>> healthRefreshes = new ConcurrentHashMap<>();
+    private final Map<String, Long> healthRefreshAttemptNanos = new ConcurrentHashMap<>();
+    private final ThreadPoolExecutor healthExecutor = new ThreadPoolExecutor(
+            4, 4, 0, TimeUnit.MILLISECONDS, new SynchronousQueue<>(), task -> {
+        Thread thread = new Thread(task, "orbit-k8s-health-read");
+        thread.setDaemon(true);
+        return thread;
+    }, new ThreadPoolExecutor.AbortPolicy());
     private final ObjectMapper objectMapper;
 
     public KubernetesClusterAdapter(ObjectMapper objectMapper) {
@@ -92,9 +108,276 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
     }
 
     @Override
+    public Optional<RollbackHistory> getRollbackHistory(String serviceId) {
+        ClusterRuntimeService.ClusterWorkload workload = workloadCache.get(serviceId);
+        if (workload == null) return Optional.empty();
+
+        String deployment = deploymentName(serviceId, workload);
+        String namespace = namespace(workload);
+        KubectlResult deploymentResult = runKubectl(
+                "get", "deployment", deployment, "-n", namespace, "-o", "json");
+        if (!deploymentResult.success()) return Optional.empty();
+
+        try {
+            JsonNode deploymentJson = objectMapper.readTree(deploymentResult.output());
+            String currentRevisionText = deploymentJson.path("metadata").path("annotations")
+                    .path("deployment.kubernetes.io/revision").asText("");
+            int currentRevision = Integer.parseInt(currentRevisionText);
+            if (currentRevision < 1) return Optional.empty();
+
+            List<String> warnings = new ArrayList<>();
+            List<Map<String, Object>> history = collectRolloutHistory(namespace, deployment, warnings);
+            if (!warnings.isEmpty() || history.isEmpty()) return Optional.empty();
+            Set<Integer> availableRevisions = new TreeSet<>();
+            for (Map<String, Object> entry : history) {
+                Object revision = entry.get("revision");
+                if (revision instanceof Integer value && value > 0) availableRevisions.add(value);
+            }
+            return availableRevisions.contains(currentRevision)
+                    ? Optional.of(new RollbackHistory(currentRevision, availableRevisions))
+                    : Optional.empty();
+        } catch (Exception ignored) {
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    public ServiceHealthSnapshot getHealthSnapshot(String serviceId) {
+        ClusterRuntimeService.ClusterWorkload workload = workloadCache.get(serviceId);
+        if (workload == null) {
+            return ServiceHealthSnapshot.unknown("KUBERNETES", "registered workload not found");
+        }
+        try {
+            namespace(workload);
+        } catch (IllegalArgumentException e) {
+            return ServiceHealthSnapshot.unknown("KUBERNETES", e.getMessage());
+        }
+
+        ServiceHealthSnapshot cached = healthCache.get(serviceId);
+        long now = System.currentTimeMillis();
+        if (cached != null && ageMillis(cached, now) <= HEALTH_REFRESH_COALESCE_MS) {
+            return currentAgeView(cached, now);
+        }
+        if (healthRefreshes.containsKey(serviceId)) {
+            return cachedOrUnknown(cached, now, "health refresh in progress");
+        }
+        Long lastAttemptNanos = healthRefreshAttemptNanos.get(serviceId);
+        if (lastAttemptNanos != null
+                && System.nanoTime() - lastAttemptNanos < HEALTH_REFRESH_ATTEMPT_COOLDOWN_NANOS) {
+            return cachedOrUnknown(cached, now, "health refresh cooldown");
+        }
+
+        FutureTask<Void> refresh = new FutureTask<>(() -> {
+            try {
+                ServiceHealthSnapshot observed = readHealthSnapshot(workload);
+                healthCache.put(serviceId, observed);
+            } catch (RuntimeException e) {
+                ServiceHealthSnapshot previous = healthCache.get(serviceId);
+                if (previous == null || previous.observedAt() == null) {
+                    healthCache.put(serviceId, ServiceHealthSnapshot.unknown("KUBERNETES", safeReason(e)));
+                } else {
+                    healthCache.put(serviceId, ServiceHealthSnapshot.limitReason(
+                            "KUBERNETES", previous.observedAt(), previous.desiredReplicas(),
+                            previous.readyReplicas(), previous.restartCount(), null, null, null,
+                            "UNKNOWN", ageMillis(previous, System.currentTimeMillis()) > HEALTH_MAX_AGE_MS,
+                            safeReason(e)));
+                }
+            }
+            return null;
+        }) {
+            @Override
+            protected void done() {
+                healthRefreshes.remove(serviceId, this);
+            }
+        };
+
+        FutureTask<Void> existing = healthRefreshes.putIfAbsent(serviceId, refresh);
+        if (existing == null) {
+            // Invalid or failed observations intentionally have no observedAt; retain a
+            // separate attempt time so repeated polls still obey the refresh cooldown.
+            long attemptNanos = System.nanoTime();
+            healthRefreshAttemptNanos.put(serviceId, attemptNanos);
+            try {
+                healthExecutor.execute(refresh);
+            } catch (RejectedExecutionException e) {
+                healthRefreshes.remove(serviceId, refresh);
+                healthRefreshAttemptNanos.remove(serviceId, attemptNanos);
+                return cachedOrUnknown(cached, now, "health refresh capacity reached");
+            }
+        }
+        return cachedOrUnknown(cached, now, "health observation pending");
+    }
+
+    private ServiceHealthSnapshot readHealthSnapshot(ClusterRuntimeService.ClusterWorkload workload) {
+        String namespace = namespace(workload);
+        String deployment = deploymentName(workload.getServiceId(), workload);
+        String selector = deploymentSelector(deployment);
+        KubectlResult result = runKubectl(
+                "get", "deployment,pods", "-l", selector, "-n", namespace, "-o", "json");
+        if (!result.success()) {
+            return ServiceHealthSnapshot.unknown("KUBERNETES", "cluster health read failed: " + truncate(result.output()));
+        }
+
+        try {
+            JsonNode root = objectMapper.readTree(result.output());
+            if (!"List".equals(root.path("kind").asText()) || !root.path("items").isArray()) {
+                return ServiceHealthSnapshot.unknown("KUBERNETES", "health response is not a Kubernetes resource list");
+            }
+            JsonNode deploymentNode = null;
+            List<JsonNode> pods = new ArrayList<>();
+            for (JsonNode item : root.path("items")) {
+                String kind = item.path("kind").asText();
+                if ("Deployment".equals(kind)) {
+                    if (deploymentNode != null) {
+                        return ServiceHealthSnapshot.unknown("KUBERNETES", "multiple matching Deployments returned");
+                    }
+                    deploymentNode = item;
+                } else if ("Pod".equals(kind)) {
+                    pods.add(item);
+                } else {
+                    return ServiceHealthSnapshot.unknown("KUBERNETES", "unexpected resource kind in health response");
+                }
+            }
+            if (deploymentNode == null
+                    || !deployment.equals(deploymentNode.path("metadata").path("name").asText())
+                    || !namespace.equals(deploymentNode.path("metadata").path("namespace").asText())) {
+                return ServiceHealthSnapshot.unknown("KUBERNETES", "registered Deployment is missing or mismatched");
+            }
+
+            JsonNode metadata = deploymentNode.path("metadata");
+            JsonNode spec = deploymentNode.path("spec");
+            JsonNode status = deploymentNode.path("status");
+            JsonNode desiredNode = spec.path("replicas");
+            JsonNode generationNode = metadata.path("generation");
+            JsonNode observedNode = status.path("observedGeneration");
+            JsonNode availableNode = status.path("availableReplicas");
+            if (!desiredNode.isIntegralNumber() || desiredNode.asInt() < 0
+                    || !generationNode.isIntegralNumber() || generationNode.asLong() < 1
+                    || !observedNode.isIntegralNumber() || observedNode.asLong() < 0
+                    || (availableNode.isValueNode() && !availableNode.isIntegralNumber())
+                    || (availableNode.isIntegralNumber() && availableNode.asInt() < 0)) {
+                return ServiceHealthSnapshot.unknown("KUBERNETES", "Deployment health fields are missing or invalid");
+            }
+            int desired = desiredNode.asInt();
+            int available = availableNode.isIntegralNumber() ? availableNode.asInt() : 0;
+            long generation = generationNode.asLong();
+            long observedGeneration = observedNode.asLong();
+
+            int readyPods = 0;
+            Integer restartCount = 0;
+            Set<String> podNames = new HashSet<>();
+            for (JsonNode pod : pods) {
+                JsonNode podMetadata = pod.path("metadata");
+                String podName = podMetadata.path("name").asText();
+                if (!"orbit-demo".equals(podMetadata.path("namespace").asText())
+                        || !deployment.equals(podMetadata.path("labels").path("app").asText())
+                        || podName.isBlank() || !podNames.add(podName)) {
+                    return ServiceHealthSnapshot.unknown("KUBERNETES", "Pod identity does not match the registered workload");
+                }
+                if (!podMetadata.path("deletionTimestamp").isMissingNode()
+                        && !podMetadata.path("deletionTimestamp").isNull()) {
+                    continue;
+                }
+                JsonNode podStatus = pod.path("status");
+                boolean podReady = false;
+                JsonNode conditions = podStatus.path("conditions");
+                if (conditions.isArray()) {
+                    for (JsonNode condition : conditions) {
+                        if ("Ready".equals(condition.path("type").asText())
+                                && "True".equalsIgnoreCase(condition.path("status").asText())) {
+                            podReady = true;
+                        }
+                    }
+                }
+                JsonNode containerStatuses = podStatus.path("containerStatuses");
+                if (!containerStatuses.isArray() || containerStatuses.isEmpty()) {
+                    podReady = false;
+                    restartCount = null;
+                } else {
+                    for (JsonNode container : containerStatuses) {
+                        JsonNode restarts = container.path("restartCount");
+                        if (!restarts.isIntegralNumber() || restarts.asInt() < 0) {
+                            restartCount = null;
+                        } else if (restartCount != null) {
+                            restartCount += restarts.asInt();
+                        }
+                        if (!container.path("ready").asBoolean(false)) {
+                            podReady = false;
+                        }
+                    }
+                }
+                if (podReady) {
+                    readyPods++;
+                }
+            }
+
+            if (observedGeneration != generation || available != readyPods || available > desired) {
+                return ServiceHealthSnapshot.unknown("KUBERNETES", "Deployment and Pod readiness observations disagree");
+            }
+            String healthStatus;
+            String reason = null;
+            if (desired == 0) {
+                healthStatus = "DEGRADED";
+                reason = "stopped: desired replicas are zero";
+            } else if (available == 0) {
+                healthStatus = "UNHEALTHY";
+                reason = "no ready replicas";
+            } else if (available < desired) {
+                healthStatus = "DEGRADED";
+                reason = "some desired replicas are not ready";
+            } else {
+                healthStatus = "HEALTHY";
+            }
+            return ServiceHealthSnapshot.limitReason(
+                    "KUBERNETES", Instant.now(), desired, readyPods, restartCount,
+                    null, null, null, healthStatus, false, reason);
+        } catch (Exception e) {
+            return ServiceHealthSnapshot.unknown("KUBERNETES", "health response could not be parsed");
+        }
+    }
+
+    private ServiceHealthSnapshot cachedOrUnknown(ServiceHealthSnapshot cached, long now, String reason) {
+        if (cached == null || cached.observedAt() == null) {
+            return ServiceHealthSnapshot.unknown("KUBERNETES", reason);
+        }
+        if (ageMillis(cached, now) > HEALTH_MAX_AGE_MS) {
+            return ServiceHealthSnapshot.limitReason(
+                    "KUBERNETES", cached.observedAt(), cached.desiredReplicas(), cached.readyReplicas(),
+                    cached.restartCount(), cached.cpuPercent(), cached.memoryUsageMb(), cached.memoryLimitMb(),
+                    "UNKNOWN", true, "observation expired");
+        }
+        return ServiceHealthSnapshot.limitReason(
+                "KUBERNETES", cached.observedAt(), cached.desiredReplicas(), cached.readyReplicas(),
+                cached.restartCount(), cached.cpuPercent(), cached.memoryUsageMb(), cached.memoryLimitMb(),
+                cached.status(), false, cached.reason());
+    }
+
+    private ServiceHealthSnapshot currentAgeView(ServiceHealthSnapshot snapshot, long now) {
+        if (ageMillis(snapshot, now) > HEALTH_MAX_AGE_MS) {
+            return ServiceHealthSnapshot.limitReason(
+                    snapshot.source(), snapshot.observedAt(), snapshot.desiredReplicas(), snapshot.readyReplicas(),
+                    snapshot.restartCount(), snapshot.cpuPercent(), snapshot.memoryUsageMb(), snapshot.memoryLimitMb(),
+                    "UNKNOWN", true, "observation expired");
+        }
+        return snapshot;
+    }
+
+    private long ageMillis(ServiceHealthSnapshot snapshot, long now) {
+        return snapshot.observedAt() == null ? Long.MAX_VALUE
+                : Math.max(0, now - snapshot.observedAt().toEpochMilli());
+    }
+
+    private String safeReason(RuntimeException exception) {
+        return truncate(exception.getMessage() == null ? "health observation failed" : exception.getMessage());
+    }
+
+    @Override
     public void registerWorkload(String serviceId, String serviceName, String workloadName,
                                  String namespace, String image, int desiredReplicas) {
         String ns = (namespace != null && !namespace.isBlank()) ? namespace : DEFAULT_NAMESPACE;
+        if (!DEFAULT_NAMESPACE.equals(ns)) {
+            throw new IllegalArgumentException("Kubernetes workloads are restricted to namespace " + DEFAULT_NAMESPACE);
+        }
         ClusterRuntimeService.ClusterWorkload w = new ClusterRuntimeService.ClusterWorkload(
                 serviceId, serviceName, workloadName, ns, image, desiredReplicas
         );
@@ -659,6 +942,8 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
         result.put("verificationId", "verify-" + UUID.randomUUID().toString().substring(0, 8));
         result.put("status", status);
         result.put("checks", checks);
+        result.put("source", "KUBERNETES");
+        result.put("observedAt", Instant.now().toString());
         return result;
     }
 
@@ -714,12 +999,13 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
         command.addAll(Arrays.asList(args));
 
         File logFile = null;
+        Process process = null;
         try {
             logFile = File.createTempFile("orbit-kubectl-", ".log");
             ProcessBuilder pb = new ProcessBuilder(command);
             pb.redirectErrorStream(true);
             pb.redirectOutput(logFile);
-            Process process = pb.start();
+            process = pb.start();
 
             if (!process.waitFor(KUBECTL_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 process.destroyForcibly();
@@ -733,6 +1019,9 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
             }
             return KubectlResult.ok(output);
         } catch (InterruptedException e) {
+            if (process != null) {
+                process.destroyForcibly();
+            }
             Thread.currentThread().interrupt();
             return KubectlResult.failed("kubectl interrupted");
         } catch (Exception e) {
@@ -802,9 +1091,13 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
     }
 
     private String namespace(ClusterRuntimeService.ClusterWorkload w) {
-        return (w != null && w.getNamespace() != null && !w.getNamespace().isBlank())
+        String resolved = (w != null && w.getNamespace() != null && !w.getNamespace().isBlank())
                 ? w.getNamespace()
                 : DEFAULT_NAMESPACE;
+        if (!DEFAULT_NAMESPACE.equals(resolved)) {
+            throw new IllegalArgumentException("Kubernetes operations are restricted to namespace " + DEFAULT_NAMESPACE);
+        }
+        return resolved;
     }
 
     private String truncate(String value) {

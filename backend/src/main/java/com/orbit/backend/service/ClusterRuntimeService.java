@@ -153,6 +153,31 @@ public class ClusterRuntimeService implements ClusterRuntime {
         return workloads.get(serviceId);
     }
 
+    @Override
+    public Optional<RollbackHistory> getRollbackHistory(String serviceId) {
+        ClusterWorkload workload = workloads.get(serviceId);
+        if (workload == null || workload.getDeploymentRevision() < 1) {
+            return Optional.empty();
+        }
+        Set<Integer> revisions = new TreeSet<>();
+        for (int revision = 1; revision <= workload.getDeploymentRevision(); revision++) {
+            revisions.add(revision);
+        }
+        return Optional.of(new RollbackHistory(workload.getDeploymentRevision(), revisions));
+    }
+
+    @Override
+    public ServiceHealthSnapshot getHealthSnapshot(String serviceId) {
+        ClusterWorkload workload = workloads.get(serviceId);
+        if (workload == null) {
+            return ServiceHealthSnapshot.unknown("SIMULATOR", "workload is not registered in the simulator");
+        }
+        return ServiceHealthSnapshot.limitReason(
+                "SIMULATOR", Instant.now(), workload.getDesiredReplicas(), workload.getReadyReplicas(),
+                workload.getRestartCount(), workload.getCpuPercent(), workload.getMemoryUsageMb(),
+                workload.getMemoryLimitMb(), workload.getStatus(), false, "simulated runtime state");
+    }
+
     public Collection<ClusterWorkload> getAllWorkloads() {
         return workloads.values();
     }
@@ -438,6 +463,8 @@ public class ClusterRuntimeService implements ClusterRuntime {
         result.put("verificationId", "verify-" + UUID.randomUUID().toString().substring(0, 8));
         result.put("status", status);
         result.put("checks", checks);
+        result.put("source", "SIMULATOR");
+        result.put("observedAt", java.time.Instant.now().toString());
         return result;
     }
 }

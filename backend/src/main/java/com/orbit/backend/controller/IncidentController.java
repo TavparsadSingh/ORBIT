@@ -1,6 +1,7 @@
 package com.orbit.backend.controller;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orbit.backend.dto.ApiException;
 import com.orbit.backend.dto.IncidentDto;
@@ -171,7 +172,7 @@ public class IncidentController {
             );
 
             IncidentDto.ActionResource actionResource = new IncidentDto.ActionResource(
-                    "action-" + a.getId().toString().substring(0, 8),
+                    "action-" + a.getId(),
                     inc.getIncidentNumber(),
                     a.getActionType(),
                     inc.getServiceId().toString(),
@@ -191,8 +192,8 @@ public class IncidentController {
         actionRepository.findByIncidentId(inc.getId()).ifPresent(a -> {
             approvalRepository.findByActionId(a.getId()).ifPresent(app -> {
                 IncidentDto.ApprovalDto appDto = new IncidentDto.ApprovalDto(
-                        "app-" + app.getId().toString().substring(0, 8),
-                        "action-" + a.getId().toString().substring(0, 8),
+                        "app-" + app.getId(),
+                        "action-" + a.getId(),
                         inc.getIncidentNumber(),
                         app.getDecision(),
                         DateTimeFormatter.ISO_INSTANT.format(app.getRequestedAt().atZone(java.time.ZoneId.systemDefault()).toInstant()),
@@ -204,18 +205,20 @@ public class IncidentController {
             });
         });
 
-        // Embedded Verification
-        if ("RESOLVED".equalsIgnoreCase(inc.getStatus()) || "VERIFIED".equalsIgnoreCase(inc.getStatus()) || "FAILED".equalsIgnoreCase(inc.getStatus())) {
-            Map<String, Object> ver = clusterRuntime.verifyAction(inc.getServiceId().toString());
-            dto.setVerification(new IncidentDto.VerificationDto(
-                    (String) ver.get("verificationId"),
-                    (String) ver.get("status"),
-                    (Map<String, String>) ver.get("checks"),
-                    "action-default",
-                    DateTimeFormatter.ISO_INSTANT.format(Instant.now().minusSeconds(10)),
-                    DateTimeFormatter.ISO_INSTANT.format(Instant.now())
-            ));
-        }
+        // Verification is historical evidence from the persisted action result. Never
+        // manufacture an ID/time or query mutable runtime state while rendering detail.
+        actionRepository.findByIncidentId(inc.getId()).ifPresent(action -> {
+            if (action.getExecutionResult() == null || action.getExecutionResult().isBlank()) return;
+            try {
+                JsonNode root = objectMapper.readTree(action.getExecutionResult());
+                JsonNode verification = root.path("verification");
+                if (verification.isObject()) {
+                    dto.setVerification(objectMapper.treeToValue(verification, IncidentDto.VerificationDto.class));
+                }
+            } catch (Exception ignored) {
+                log.warn("Persisted verification record is malformed for action {}", action.getId());
+            }
+        });
 
         return ResponseEntity.ok(dto);
     }
@@ -448,7 +451,7 @@ public class IncidentController {
 
         // --- Step 8: Return recommendation response ---
         IncidentDto.ActionProposal proposal = new IncidentDto.ActionProposal(actionType, inc.getServiceId().toString(), "MEDIUM", true, reason);
-        return ResponseEntity.ok(new IncidentDto.RecommendationResponse("action-" + actionId.toString().substring(0, 8), proposal));
+        return ResponseEntity.ok(new IncidentDto.RecommendationResponse("action-" + actionId, proposal));
     }
 
     /** Extract the AI's structured recommendation from the diagnosis and AI service output. */
