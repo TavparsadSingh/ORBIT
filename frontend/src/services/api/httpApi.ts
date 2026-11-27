@@ -40,6 +40,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 /** Real backend implementation — every path mirrors docs/API_AND_TOOLS.md. */
 export const httpApi: OrbitApi = {
+  getHealth: () => request('GET', '/health'),
   login: (req) => request('POST', '/auth/login', req),
   changeCredentials: (req) => request('POST', '/auth/change-credentials', req),
   getProjects: () => request('GET', '/projects'),

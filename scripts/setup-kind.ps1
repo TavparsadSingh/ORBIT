@@ -75,7 +75,7 @@ foreach ($manifest in @($NamespaceManifest, $RbacManifest, $DeploymentsManifest)
     }
 }
 
-$existingClusters = @(& kind get clusters 2>$null)
+$prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"; $existingClusters = @(& kind get clusters 2>$null); $ErrorActionPreference = $prevEap
 if ($LASTEXITCODE -ne 0) {
     throw "Unable to list Kind clusters. Is Docker running?"
 }

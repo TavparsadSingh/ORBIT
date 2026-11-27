@@ -29,6 +29,17 @@ class ClusterRuntimeServiceTest {
     }
 
     @Test
+    void simulatorHealthSnapshotIsExplicitlyLabeled() {
+        var snapshot = runtime.getHealthSnapshot("svc-orders");
+
+        assertEquals("HEALTHY", snapshot.status());
+        assertEquals("SIMULATOR", snapshot.source());
+        assertNotNull(snapshot.observedAt());
+        assertEquals(2, snapshot.readyReplicas());
+        assertEquals("simulated runtime state", snapshot.reason());
+    }
+
+    @Test
     void injectCrashLoopFaultMutatesTelemetry() {
         ClusterRuntimeService.ClusterWorkload w = runtime.injectFault("svc-orders", "CRASH_LOOP_BACKOFF");
         assertEquals("UNHEALTHY", w.getStatus());

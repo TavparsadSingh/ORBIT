@@ -34,6 +34,8 @@ import type {
  * (in-browser, same contract) — selected by `VITE_USE_MOCK` in ./index.ts.
  */
 export interface OrbitApi {
+  /** GET /health */
+  getHealth?(): Promise<{ status: string }>
   /** §5.1 POST /auth/login */
   login(req: LoginRequest): Promise<LoginResponse>
   /** POST /auth/change-credentials — first-login rotation gate. */

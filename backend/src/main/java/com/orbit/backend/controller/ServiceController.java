@@ -6,13 +6,12 @@ import com.orbit.backend.model.*;
 import com.orbit.backend.repository.*;
 import com.orbit.backend.service.ClusterRuntime;
 import com.orbit.backend.service.ClusterRuntimeService;
+import com.orbit.backend.service.ServiceHealthSnapshot;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -25,6 +24,7 @@ public class ServiceController {
     private final IncidentRepository incidentRepository;
     private final AuditLogRepository auditLogRepository;
     private final ClusterRuntime clusterRuntime;
+    private static final String ALLOWED_NAMESPACE = "orbit-demo";
 
     public ServiceController(
             ServiceRepository serviceRepository,
@@ -47,25 +47,11 @@ public class ServiceController {
             services = serviceRepository.findAll();
         }
 
-        List<ProjectServiceDto.ServiceSummaryDto> dtos = services.stream().map(s -> {
-            ClusterRuntimeService.ClusterWorkload w = clusterRuntime.getWorkload(s.getId().toString());
-            String status = (w != null) ? w.getStatus() : s.getStatus();
-            if (w == null) {
-                return new ProjectServiceDto.ServiceSummaryDto(s.getId().toString(), s.getName(), s.getNamespace(), status);
-            }
-            return new ProjectServiceDto.ServiceSummaryDto(
-                    s.getId().toString(),
-                    s.getName(),
-                    s.getNamespace(),
-                    status,
-                    w.getCpuPercent(),
-                    w.getMemoryUsageMb(),
-                    w.getMemoryLimitMb(),
-                    w.getRestartCount(),
-                    w.getReadyReplicas(),
-                    w.getDesiredReplicas()
-            );
-        }).collect(Collectors.toList());
+        List<ProjectServiceDto.ServiceSummaryDto> dtos = services.stream()
+                .map(s -> new ProjectServiceDto.ServiceSummaryDto(
+                        s.getId().toString(), s.getName(), s.getNamespace(),
+                        clusterRuntime.getHealthSnapshot(s.getId().toString())))
+                .collect(Collectors.toList());
 
         return ResponseEntity.ok(new ProjectServiceDto.ServiceListResponse(dtos));
     }
@@ -77,47 +63,50 @@ public class ServiceController {
                 .orElseThrow(() -> new ApiException("NOT_FOUND", "Service not found.", HttpStatus.NOT_FOUND));
 
         ClusterRuntimeService.ClusterWorkload w = clusterRuntime.getWorkload(s.getId().toString());
-        String currentStatus = (w != null) ? w.getStatus() : s.getStatus();
-        int replicas = (w != null) ? w.getDesiredReplicas() : 1;
-        int readyReplicas = (w != null) ? w.getReadyReplicas() : 1;
-        String image = (w != null) ? w.getImage() : "registry.orbit.internal/" + s.getName() + ":v1.0";
-        int revision = (w != null) ? w.getDeploymentRevision() : 1;
-        int restarts = (w != null) ? w.getRestartCount() : 0;
+        ServiceHealthSnapshot health = clusterRuntime.getHealthSnapshot(s.getId().toString());
+        DeploymentEntity deployment = deploymentRepository
+                .findTopByServiceIdOrderByRevisionDesc(s.getId()).orElse(null);
+        String image = deployment != null ? deployment.getImage() : (w == null ? null : w.getImage());
+        int revision = deployment != null ? deployment.getRevision() : (w == null ? 0 : w.getDeploymentRevision());
+        Integer previousRevision = deployment != null ? deployment.getPreviousRevision() : null;
+        String observedAt = health.observedAt() == null ? null : health.observedAt().toString();
 
         ProjectServiceDto.DeploymentInfoDto deploymentDto = new ProjectServiceDto.DeploymentInfoDto(
                 s.getWorkloadName(),
                 image,
                 revision,
-                revision > 1 ? revision - 1 : null,
-                replicas,
-                readyReplicas,
-                DateTimeFormatter.ISO_INSTANT.format(Instant.now())
+                previousRevision,
+                health.desiredReplicas(),
+                health.readyReplicas(),
+                observedAt
         );
 
         ProjectServiceDto.ServiceHealthDto healthDto = new ProjectServiceDto.ServiceHealthDto(
-                readyReplicas,
-                restarts,
-                DateTimeFormatter.ISO_INSTANT.format(Instant.now())
+                health.readyReplicas(),
+                health.restartCount(),
+                observedAt
         );
 
         ProjectServiceDto.ServiceDetailsDto dto = new ProjectServiceDto.ServiceDetailsDto(
                 s.getId().toString(),
                 s.getName(),
                 s.getNamespace(),
-                currentStatus,
+                health.status(),
                 s.getProjectId().toString(),
                 s.getWorkloadKind() + " / " + s.getWorkloadName(),
                 deploymentDto,
                 healthDto
         );
-        if (w != null) {
-            dto.setCpuPercent(w.getCpuPercent());
-            dto.setMemoryUsageMb(w.getMemoryUsageMb());
-            dto.setMemoryLimitMb(w.getMemoryLimitMb());
-            dto.setRestartCount(w.getRestartCount());
-            dto.setReadyReplicas(w.getReadyReplicas());
-            dto.setDesiredReplicas(w.getDesiredReplicas());
-        }
+        dto.setCpuPercent(health.cpuPercent());
+        dto.setMemoryUsageMb(health.memoryUsageMb());
+        dto.setMemoryLimitMb(health.memoryLimitMb());
+        dto.setRestartCount(health.restartCount());
+        dto.setReadyReplicas(health.readyReplicas());
+        dto.setDesiredReplicas(health.desiredReplicas());
+        dto.setSource(health.source());
+        dto.setObservedAt(observedAt);
+        dto.setStale(health.stale());
+        dto.setReason(health.reason());
 
         return ResponseEntity.ok(dto);
     }
@@ -133,13 +122,17 @@ public class ServiceController {
         UUID pId = parseUuid(projectId);
         UUID sId = UUID.randomUUID();
         String name = req.getName().trim().toLowerCase().replaceAll("[^a-z0-9-]", "-");
-        String namespace = (req.getNamespace() != null && !req.getNamespace().trim().isEmpty()) ? req.getNamespace().trim() : "orbit-demo";
+        String namespace = (req.getNamespace() != null && !req.getNamespace().trim().isEmpty())
+                ? req.getNamespace().trim() : ALLOWED_NAMESPACE;
+        if (!ALLOWED_NAMESPACE.equals(namespace)) {
+            throw new ApiException("INVALID_PARAMETERS", "Services are restricted to namespace " + ALLOWED_NAMESPACE + ".", HttpStatus.BAD_REQUEST);
+        }
         String image = (req.getImage() != null && !req.getImage().trim().isEmpty()) ? req.getImage().trim() : "registry.orbit.internal/" + name + ":v1.0";
         int replicas = Math.max(1, req.getReplicas());
 
         // Kubernetes object name and app label both use the service name, matching
         // infrastructure/k8s/deployments.yaml.
-        ServiceEntity s = new ServiceEntity(sId, pId, name, namespace, name, "Deployment", "HEALTHY");
+        ServiceEntity s = new ServiceEntity(sId, pId, name, namespace, name, "Deployment", "UNKNOWN");
         serviceRepository.save(s);
 
         DeploymentEntity d = new DeploymentEntity(UUID.randomUUID(), sId, 1, null, image, replicas, replicas);

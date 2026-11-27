@@ -8,15 +8,17 @@ services:
     container_name: orbit-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: orbit_db
-      POSTGRES_USER: orbit_admin
-      POSTGRES_PASSWORD: orbit_secure_dev_password
+      # Must match backend/src/main/resources/application-postgres.yml
+      # (jdbc:postgresql://localhost:5432/orbit, username orbit_user).
+      POSTGRES_DB: orbit
+      POSTGRES_USER: orbit_user
+      POSTGRES_PASSWORD: orbit_password
     ports:
       - "5432:5432"
     volumes:
       - orbit-postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U orbit_admin -d orbit_db"]
+      test: ["CMD-SHELL", "pg_isready -U orbit_user -d orbit"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -36,9 +38,9 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/orbit_db
-      SPRING_DATASOURCE_USERNAME: orbit_admin
-      SPRING_DATASOURCE_PASSWORD: orbit_secure_dev_password
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/orbit
+      SPRING_DATASOURCE_USERNAME: orbit_user
+      SPRING_DATASOURCE_PASSWORD: orbit_password
       SPRING_JPA_HIBERNATE_DDL_AUTO: update
       AI_SERVICE_BASE_URL: http://ai-service:8000
       JWT_SECRET: orbit-docker-compose-jwt-signing-secret-key-2026

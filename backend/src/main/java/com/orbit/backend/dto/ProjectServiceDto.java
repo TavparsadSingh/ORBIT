@@ -1,6 +1,7 @@
 package com.orbit.backend.dto;
 
 import java.util.List;
+import com.orbit.backend.service.ServiceHealthSnapshot;
 
 public class ProjectServiceDto {
 
@@ -37,12 +38,16 @@ public class ProjectServiceDto {
         private String name;
         private String namespace;
         private String status;
-        private int cpuPercent;
-        private int memoryUsageMb;
-        private int memoryLimitMb;
-        private int restartCount;
-        private int readyReplicas;
-        private int desiredReplicas;
+        private Integer cpuPercent;
+        private Integer memoryUsageMb;
+        private Integer memoryLimitMb;
+        private Integer restartCount;
+        private Integer readyReplicas;
+        private Integer desiredReplicas;
+        private String source;
+        private String observedAt;
+        private boolean stale;
+        private String reason;
 
         public ServiceSummaryDto() {}
         public ServiceSummaryDto(String id, String name, String namespace, String status) {
@@ -64,6 +69,20 @@ public class ProjectServiceDto {
             this.desiredReplicas = desiredReplicas;
         }
 
+        public ServiceSummaryDto(String id, String name, String namespace, ServiceHealthSnapshot health) {
+            this(id, name, namespace, health.status());
+            this.cpuPercent = health.cpuPercent();
+            this.memoryUsageMb = health.memoryUsageMb();
+            this.memoryLimitMb = health.memoryLimitMb();
+            this.restartCount = health.restartCount();
+            this.readyReplicas = health.readyReplicas();
+            this.desiredReplicas = health.desiredReplicas();
+            this.source = health.source();
+            this.observedAt = health.observedAt() == null ? null : health.observedAt().toString();
+            this.stale = health.stale();
+            this.reason = health.reason();
+        }
+
         public String getId() { return id; }
         public void setId(String id) { this.id = id; }
         public String getName() { return name; }
@@ -72,18 +91,26 @@ public class ProjectServiceDto {
         public void setNamespace(String namespace) { this.namespace = namespace; }
         public String getStatus() { return status; }
         public void setStatus(String status) { this.status = status; }
-        public int getCpuPercent() { return cpuPercent; }
-        public void setCpuPercent(int cpuPercent) { this.cpuPercent = cpuPercent; }
-        public int getMemoryUsageMb() { return memoryUsageMb; }
-        public void setMemoryUsageMb(int memoryUsageMb) { this.memoryUsageMb = memoryUsageMb; }
-        public int getMemoryLimitMb() { return memoryLimitMb; }
-        public void setMemoryLimitMb(int memoryLimitMb) { this.memoryLimitMb = memoryLimitMb; }
-        public int getRestartCount() { return restartCount; }
-        public void setRestartCount(int restartCount) { this.restartCount = restartCount; }
-        public int getReadyReplicas() { return readyReplicas; }
-        public void setReadyReplicas(int readyReplicas) { this.readyReplicas = readyReplicas; }
-        public int getDesiredReplicas() { return desiredReplicas; }
-        public void setDesiredReplicas(int desiredReplicas) { this.desiredReplicas = desiredReplicas; }
+        public Integer getCpuPercent() { return cpuPercent; }
+        public void setCpuPercent(Integer cpuPercent) { this.cpuPercent = cpuPercent; }
+        public Integer getMemoryUsageMb() { return memoryUsageMb; }
+        public void setMemoryUsageMb(Integer memoryUsageMb) { this.memoryUsageMb = memoryUsageMb; }
+        public Integer getMemoryLimitMb() { return memoryLimitMb; }
+        public void setMemoryLimitMb(Integer memoryLimitMb) { this.memoryLimitMb = memoryLimitMb; }
+        public Integer getRestartCount() { return restartCount; }
+        public void setRestartCount(Integer restartCount) { this.restartCount = restartCount; }
+        public Integer getReadyReplicas() { return readyReplicas; }
+        public void setReadyReplicas(Integer readyReplicas) { this.readyReplicas = readyReplicas; }
+        public Integer getDesiredReplicas() { return desiredReplicas; }
+        public void setDesiredReplicas(Integer desiredReplicas) { this.desiredReplicas = desiredReplicas; }
+        public String getSource() { return source; }
+        public void setSource(String source) { this.source = source; }
+        public String getObservedAt() { return observedAt; }
+        public void setObservedAt(String observedAt) { this.observedAt = observedAt; }
+        public boolean isStale() { return stale; }
+        public void setStale(boolean stale) { this.stale = stale; }
+        public String getReason() { return reason; }
+        public void setReason(String reason) { this.reason = reason; }
     }
 
     public static class ServiceListResponse {
@@ -103,12 +130,12 @@ public class ProjectServiceDto {
         private String image;
         private int revision;
         private Integer previousRevision;
-        private int replicas;
-        private int availableReplicas;
+        private Integer replicas;
+        private Integer availableReplicas;
         private String updatedAt;
 
         public DeploymentInfoDto() {}
-        public DeploymentInfoDto(String name, String image, int revision, Integer previousRevision, int replicas, int availableReplicas, String updatedAt) {
+        public DeploymentInfoDto(String name, String image, int revision, Integer previousRevision, Integer replicas, Integer availableReplicas, String updatedAt) {
             this.name = name;
             this.image = image;
             this.revision = revision;
@@ -126,30 +153,30 @@ public class ProjectServiceDto {
         public void setRevision(int revision) { this.revision = revision; }
         public Integer getPreviousRevision() { return previousRevision; }
         public void setPreviousRevision(Integer previousRevision) { this.previousRevision = previousRevision; }
-        public int getReplicas() { return replicas; }
-        public void setReplicas(int replicas) { this.replicas = replicas; }
-        public int getAvailableReplicas() { return availableReplicas; }
-        public void setAvailableReplicas(int availableReplicas) { this.availableReplicas = availableReplicas; }
+        public Integer getReplicas() { return replicas; }
+        public void setReplicas(Integer replicas) { this.replicas = replicas; }
+        public Integer getAvailableReplicas() { return availableReplicas; }
+        public void setAvailableReplicas(Integer availableReplicas) { this.availableReplicas = availableReplicas; }
         public String getUpdatedAt() { return updatedAt; }
         public void setUpdatedAt(String updatedAt) { this.updatedAt = updatedAt; }
     }
 
     public static class ServiceHealthDto {
-        private int readyReplicas;
-        private int restartsLastHour;
+        private Integer readyReplicas;
+        private Integer restartsLastHour;
         private String lastScannedAt;
 
         public ServiceHealthDto() {}
-        public ServiceHealthDto(int readyReplicas, int restartsLastHour, String lastScannedAt) {
+        public ServiceHealthDto(Integer readyReplicas, Integer restartsLastHour, String lastScannedAt) {
             this.readyReplicas = readyReplicas;
             this.restartsLastHour = restartsLastHour;
             this.lastScannedAt = lastScannedAt;
         }
 
-        public int getReadyReplicas() { return readyReplicas; }
-        public void setReadyReplicas(int readyReplicas) { this.readyReplicas = readyReplicas; }
-        public int getRestartsLastHour() { return restartsLastHour; }
-        public void setRestartsLastHour(int restartsLastHour) { this.restartsLastHour = restartsLastHour; }
+        public Integer getReadyReplicas() { return readyReplicas; }
+        public void setReadyReplicas(Integer readyReplicas) { this.readyReplicas = readyReplicas; }
+        public Integer getRestartsLastHour() { return restartsLastHour; }
+        public void setRestartsLastHour(Integer restartsLastHour) { this.restartsLastHour = restartsLastHour; }
         public String getLastScannedAt() { return lastScannedAt; }
         public void setLastScannedAt(String lastScannedAt) { this.lastScannedAt = lastScannedAt; }
     }

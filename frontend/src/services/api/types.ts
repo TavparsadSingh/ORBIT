@@ -80,7 +80,7 @@ export interface ProjectListResponse {
 
 /* ----------------------------------------------------------------- services */
 
-export type ServiceStatus = 'HEALTHY' | 'DEGRADED' | 'UNHEALTHY'
+export type ServiceStatus = 'HEALTHY' | 'DEGRADED' | 'UNHEALTHY' | 'UNKNOWN'
 
 /** API_AND_TOOLS.md §7.1 example. */
 export interface ServiceSummary {
@@ -88,31 +88,34 @@ export interface ServiceSummary {
   name: string
   namespace: string
   status: ServiceStatus
-  /** Live utilization (Spring `ClusterRuntimeService`); optional for older records. */
-  cpuPercent?: number
-  memoryUsageMb?: number
-  memoryLimitMb?: number
-  restartCount?: number
-  readyReplicas?: number
-  desiredReplicas?: number
+  source?: 'KUBERNETES' | 'SIMULATOR'
+  observedAt?: string | null
+  stale?: boolean
+  reason?: string | null
+  cpuPercent?: number | null
+  memoryUsageMb?: number | null
+  memoryLimitMb?: number | null
+  restartCount?: number | null
+  readyReplicas?: number | null
+  desiredReplicas?: number | null
 }
 
 /** Deployment information — UI §7 "Deployment information". */
 export interface DeploymentInfo {
   name: string
-  image: string
+  image: string | null
   revision: number
   previousRevision: number | null
-  replicas: number
-  availableReplicas: number
-  updatedAt: string
+  replicas: number | null
+  availableReplicas: number | null
+  updatedAt: string | null
 }
 
 /** Health information — UI §7 "Relevant health information". */
 export interface ServiceHealth {
-  readyReplicas: number
-  restartsLastHour: number
-  lastScannedAt: string
+  readyReplicas: number | null
+  restartsLastHour: number | null
+  lastScannedAt: string | null
 }
 
 /** API_AND_TOOLS.md §7.2 — service information and operational state (UI §7). */

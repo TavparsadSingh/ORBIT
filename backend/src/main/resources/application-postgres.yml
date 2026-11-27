@@ -39,8 +39,10 @@ orbit:
 
 server:
   port: 8080
-  servlet:
-    context-path: /api/v1
+  # NOTE: no servlet.context-path here. Every controller is already mapped
+  # under @RequestMapping("/api/v1"), so adding a context path would expose
+  # endpoints at /api/v1/api/v1/... and break AuthInterceptor's requestURI
+  # checks (login, health and rotation exclusions) plus all API clients.
 
 # Actuator / health endpoints
 management:

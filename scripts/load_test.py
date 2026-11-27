@@ -24,10 +24,9 @@ import concurrent.futures
 import http.cookiejar
 import json
 import statistics
-import sys
+import threading
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 
 
@@ -66,9 +65,12 @@ def authenticate_orbit(base_url, username, password):
     """
     Authenticate to ORBIT control plane via POST /api/v1/auth/login.
     Returns an opener with CookieJar that holds the ORBIT_TOKEN cookie.
+
+    The endpoint consumes JSON (docs/API_AND_TOOLS.md §5.1), not
+    application/x-www-form-urlencoded.
     """
     login_url = f"{base_url}/api/v1/auth/login"
-    login_data = urllib.parse.urlencode({"username": username, "password": password}).encode("utf-8")
+    login_data = json.dumps({"username": username, "password": password}).encode("utf-8")
 
     # Create opener with CookieJar to capture the ORBIT_TOKEN cookie
     cookie_jar = http.cookiejar.CookieJar()
@@ -78,7 +80,7 @@ def authenticate_orbit(base_url, username, password):
         login_url,
         data=login_data,
         method="POST",
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        headers={"Content-Type": "application/json"},
     )
 
     try:
@@ -133,7 +135,7 @@ def run_test(target_url, total_requests, concurrency, trigger_orbit_incident,
     print()
 
     # Process in batches respecting concurrency
-    semaphore = concurrent.futures.Semaphore(concurrency)
+    semaphore = threading.Semaphore(concurrency)
 
     def worker():
         with semaphore:
