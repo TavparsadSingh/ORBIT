@@ -1,9 +1,15 @@
 import type {
   Action,
+  AgentChatRequest,
+  AgentChatResponse,
+  AiProviderListResponse,
   Approval,
   ApprovalDecisionRequest,
   AuditResponse,
   ChangeCredentialsRequest,
+  ClusterTarget,
+  ClusterTargetListResponse,
+  CreateClusterTargetRequest,
   CreateIncidentRequest,
   CreateIncidentResponse,
   CreateServiceRequest,
@@ -22,6 +28,7 @@ import type {
   RecommendationResponse,
   ServiceDetails,
   ServiceListResponse,
+  UpdateClusterTargetRequest,
   VerificationResponse,
   VerifyActionRequest,
 } from './types'
@@ -34,8 +41,10 @@ import type {
  * (in-browser, same contract) — selected by `VITE_USE_MOCK` in ./index.ts.
  */
 export interface OrbitApi {
-  /** GET /health */
-  getHealth?(): Promise<{ status: string }>
+  /** Provider metadata only; credentials are never returned to the browser. */
+  getAiProviders(): Promise<AiProviderListResponse>
+  /** Read-only chat grounded in fresh live Kubernetes evidence. */
+  chatWithAgent(req: AgentChatRequest): Promise<AgentChatResponse>
   /** §5.1 POST /auth/login */
   login(req: LoginRequest): Promise<LoginResponse>
   /** POST /auth/change-credentials — first-login rotation gate. */
@@ -44,8 +53,12 @@ export interface OrbitApi {
   getProjects(): Promise<ProjectListResponse>
   /** §7.1 GET /projects/{projectId}/services */
   getServices(projectId: string): Promise<ServiceListResponse>
-  /** POST /projects/{projectId}/services — register a workload. */
+  /** POST /projects/{projectId}/services — register a fully identified workload. */
   createService(projectId: string, req: CreateServiceRequest): Promise<ServiceDetails>
+  /** Phase 1: project-scoped cluster targets. */
+  getClusterTargets(projectId: string): Promise<ClusterTargetListResponse>
+  createClusterTarget(projectId: string, req: CreateClusterTargetRequest): Promise<ClusterTarget>
+  updateClusterTarget(projectId: string, targetId: string, req: UpdateClusterTargetRequest): Promise<ClusterTarget>
   /** POST /services/{serviceId}/inject-fault — demo telemetry fault. */
   injectFault(serviceId: string, req: InjectFaultRequest): Promise<InjectFaultResponse>
   /** §7.2 GET /services/{serviceId} */

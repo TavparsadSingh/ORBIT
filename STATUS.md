@@ -2,6 +2,13 @@
 
 ## Current State
 
+### Fast-track implementation — 2026-11-28
+
+- **Active scope:** Local Kind plus a real Kubernetes Deployment. Fast-track acceptance is defined in [ORBIT_FAST_TRACK_PLAN_2026-11-27.md](ORBIT_FAST_TRACK_PLAN_2026-11-27.md); the longer whole-system plan remains the backlog for later release scope.
+- **Implemented in this pass:** Live Deployment rollout health catches incomplete `updatedReplicas`; live shadow fault injection is disabled; incident creation requires fresh, observed Kubernetes `DEGRADED`/`UNHEALTHY` state; the AI provider supports local Ollama or an OpenAI-compatible API; Ask Orbit uses live provider/service APIs and labels proposals read-only; AI readiness now reports `DEGRADED` when the selected model is unavailable; provider-missing intent/diagnosis paths fail closed.
+- **Verification (2026-11-28):** Backend `mvn -B -f backend/pom.xml test`: 141 tests, 0 failures/errors, 2 existing Windows-specific skips; BUILD SUCCESS. Frontend `npm test`: 135 passed; `npm run build`: passed; `npm run lint`: exit 0 with the existing warning in `RegisterServiceModal.tsx:30`. AI `python -m pytest -q`: 18 passed. `docker compose config --quiet`: passed. Kind `kind-orbit-cluster`: all three nodes Ready; orders/payments/inventory 2/2, weather 1/1, Pods Running. Runtime Compose app containers are not started. No live failure or recovery workflow has been run.
+- **Still open:** Real Kind failure → ORBIT evidence/incident → selected-provider conversation → human approval → live recovery and post-action verification. External API provider is not configured or live-tested; backend-to-agent route is not runtime-verified. Context window was raised in configuration to 16,384 tokens but still needs a complete live inference check; the prior 8,192-token setting produced a real evidence-grounded answer. PostgreSQL-backed complete user workflow, cloud qualification, and first-run packaging remain open. See [ORBIT_IMPLEMENTATION_LOG_2026-11-27.md](ORBIT_IMPLEMENTATION_LOG_2026-11-27.md) for per-change evidence. `docs/` remains read-only.
+
 - **Phase**: Phase 0 acceptance checks passed on 2026-11-27; Phase 1 is next. EGM Round 5 had no unresolved Blocker/Major findings; the operator explicitly selected at-cap accept-and-proceed. The approval fingerprint/transaction boundary, strict action validation, full UUID IDs, role checks, health cooldown, and persisted fresh verification path are implemented. This closes the Phase 0 gates only; whole-system readiness remains unproven.
 - **Milestone**: Usable Kubernetes control plane for compatible registered workloads on local and cloud-managed Kubernetes.
 - **Status**: Prototype with simulator and live Kubernetes adapters; broader multi-target usability, conversational local agent, and deployment hardening remain incomplete.
@@ -156,4 +163,11 @@ All decisions are frozen in `docs/DECISION_LOG.md`. Key highlights:
 - **Completed**: Database migration `V2__reconcile_entities.sql` reconciling all JPA entities; `application-postgres.yml` with fail-closed JWT_SECRET/DB_PASSWORD. `V3__align_json_columns_with_entities.sql` (working tree) now converts the six `JSONB` payload columns to `TEXT` so `ddl-auto: validate` passes.
 - **Completed**: Authenticated live load test (`scripts/load_test.py`) and evaluation live mode (`system_c_orbit.py`) with real control-plane loop
 - **Completed**: Twelve-book study-notes suite in `docs/study-notes/` (architecture map, file manifest, tech stack, seven technology handbooks, concepts/error catalogue, 68-entry viva bank)
+- **Completed (2026-11-28)**: **Cluster Target and Service-Registration API Contract Checkpoint** — dependency-closed contract for separate frontend worktree:
+  - **Backend**: `ClusterTargetController` (GET/POST/PUT `/api/v1/projects/{projectId}/cluster-targets`), `ClusterTargetService` (validation, kubeconfig probe gating, namespace/selector grammar), `ClusterTargetEntity` (JPA), `ClusterTargetRepository`, Flyway `V5__cluster_targets_and_service_identity.sql` (cluster_targets table + services target/selector columns + deterministic legacy backfill + NOT NULL constraints + FK)
+  - **Frontend DTOs**: `ClusterTarget`, `ClusterTargetListResponse`, `CreateClusterTargetRequest`, `UpdateClusterTargetRequest` in `frontend/src/services/api/types.ts`
+  - **Frontend API**: `getClusterTargets`, `createClusterTarget`, `updateClusterTarget` in `OrbitApi` + `httpApi` + `mockApi` implementations
+  - **Tests**: `ClusterTargetControllerTest` (6), `ClusterTargetServiceTest` (6), `httpApi.test.ts` cluster target contract tests — all passing
+  - **Verification**: Backend `mvn test` → 141 tests, 0 failures/errors; Frontend `npm test` → 135 passed
+
 - **Next**: Launch full-stack demo with `start-orbit.ps1` and follow `TOMORROW_DEMO_AND_VIVA_GUIDE.md`; validate `k8s` profile against Kind cluster and live Prometheus scraping; activate the `postgres` profile (V1 → V2 → V3) and commit the pending config fixes
