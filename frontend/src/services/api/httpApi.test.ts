@@ -31,6 +31,40 @@ afterEach(() => {
 })
 
 describe('httpApi contract', () => {
+  it('loads only server-configured AI provider metadata', async () => {
+    installFetch(mockResponse({
+      providers: [{ id: 'ollama', displayName: 'Local Ollama', configured: true, model: 'qwen-local', local: true }],
+      selectedProviderId: 'ollama',
+    }))
+
+    const result = await httpApi.getAiProviders()
+    const { url, init } = lastRequest()
+
+    expect(url).toBe(`${env.apiBaseUrl}/ai/providers`)
+    expect(init.method).toBe('GET')
+    expect(result.providers[0].id).toBe('ollama')
+  })
+
+  it('posts read-only agent chat with explicit external evidence consent', async () => {
+    installFetch(mockResponse({
+      conversationId: 'conv-1', providerId: 'openai-compatible', model: 'api-model', answer: 'Observed rollout is degraded.',
+      evidence: { source: 'KUBERNETES', status: 'DEGRADED', observedAt: '2026-11-28T00:00:00Z', stale: false, reason: null },
+      proposal: null,
+    }))
+    const req = {
+      serviceId: 'service-uuid', providerId: 'openai-compatible', message: 'Explain the rollout.',
+      history: [], externalDataConsent: true,
+    }
+
+    const result = await httpApi.chatWithAgent(req)
+    const { url, init } = lastRequest()
+
+    expect(url).toBe(`${env.apiBaseUrl}/agent/chat`)
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(String(init.body))).toEqual(req)
+    expect(result.evidence.source).toBe('KUBERNETES')
+  })
+
   it('login posts to /auth/login with session cookies enabled', async () => {
     installFetch(mockResponse({ user: { id: 'u1', username: 'operator', role: 'OPERATOR' }, session: { authenticated: true } }))
 
@@ -100,10 +134,12 @@ describe('httpApi contract', () => {
     installFetch(mockResponse({ id: 'svc-new', name: 'checkout', namespace: 'orbit-demo', status: 'HEALTHY' }))
 
     const result = await httpApi.createService('project-1', {
-      name: 'checkout',
+      name: 'Checkout API',
+      targetId: 'target-1',
       namespace: 'orbit-demo',
-      image: 'registry.orbit.internal/checkout:v1.0',
-      replicas: 2,
+      workloadName: 'checkout-api',
+      workloadKind: 'Deployment',
+      selector: { app: 'checkout-api' },
     })
     const { url, init } = lastRequest()
 
@@ -111,11 +147,44 @@ describe('httpApi contract', () => {
     expect(url).toBe(`${env.apiBaseUrl}/projects/project-1/services`)
     expect(init.method).toBe('POST')
     expect(JSON.parse(String(init.body))).toEqual({
-      name: 'checkout',
+      name: 'Checkout API',
+      targetId: 'target-1',
       namespace: 'orbit-demo',
-      image: 'registry.orbit.internal/checkout:v1.0',
-      replicas: 2,
+      workloadName: 'checkout-api',
+      workloadKind: 'Deployment',
+      selector: { app: 'checkout-api' },
     })
+  })
+
+  it('cluster target methods use the project-scoped contract', async () => {
+    installFetch(mockResponse({ targets: [] }))
+    await httpApi.getClusterTargets('project 1')
+    let request = lastRequest()
+    expect(request.url).toBe(`${env.apiBaseUrl}/projects/project%201/cluster-targets`)
+    expect(request.init.method).toBe('GET')
+
+    installFetch(mockResponse({ id: 'target-1', name: 'local-kind' }))
+    await httpApi.createClusterTarget('project-1', {
+      name: 'local-kind',
+      contextName: 'kind-orbit-cluster',
+      credentialRef: 'local-kind',
+      allowedNamespaces: ['orbit-demo'],
+    })
+    request = lastRequest()
+    expect(request.url).toBe(`${env.apiBaseUrl}/projects/project-1/cluster-targets`)
+    expect(request.init.method).toBe('POST')
+
+    installFetch(mockResponse({ id: 'target-1', name: 'local-kind', enabled: true }))
+    await httpApi.updateClusterTarget('project-1', 'target-1', {
+      name: 'local-kind',
+      contextName: 'kind-orbit-cluster',
+      credentialRef: 'local-kind',
+      allowedNamespaces: ['orbit-demo'],
+      enabled: true,
+    })
+    request = lastRequest()
+    expect(request.url).toBe(`${env.apiBaseUrl}/projects/project-1/cluster-targets/target-1`)
+    expect(request.init.method).toBe('PUT')
   })
 
   it('injectFault POSTs the selected fault type', async () => {

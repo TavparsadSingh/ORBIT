@@ -80,32 +80,38 @@ export interface ProjectListResponse {
 
 /* ----------------------------------------------------------------- services */
 
-export type ServiceStatus = 'HEALTHY' | 'DEGRADED' | 'UNHEALTHY'
+export type ServiceStatus = 'HEALTHY' | 'DEGRADED' | 'UNHEALTHY' | 'UNKNOWN'
 
-/** API_AND_TOOLS.md §7.1 example. */
+/** API_AND_TOOLS.md §7.1 example plus Phase 1 source/freshness fields. */
 export interface ServiceSummary {
   id: string
   name: string
   namespace: string
+  targetId?: string | null
   status: ServiceStatus
   /** Live utilization (Spring `ClusterRuntimeService`); optional for older records. */
-  cpuPercent?: number
-  memoryUsageMb?: number
-  memoryLimitMb?: number
-  restartCount?: number
-  readyReplicas?: number
-  desiredReplicas?: number
+  cpuPercent?: number | null
+  memoryUsageMb?: number | null
+  memoryLimitMb?: number | null
+  restartCount?: number | null
+  readyReplicas?: number | null
+  desiredReplicas?: number | null
+  /** Phase 1: where the observation came from and when it was observed. */
+  source?: string
+  observedAt?: string | null
+  stale?: boolean
+  reason?: string | null
 }
 
 /** Deployment information — UI §7 "Deployment information". */
 export interface DeploymentInfo {
   name: string
-  image: string
+  image: string | null
   revision: number
   previousRevision: number | null
   replicas: number
   availableReplicas: number
-  updatedAt: string
+  updatedAt: string | null
 }
 
 /** Health information — UI §7 "Relevant health information". */
@@ -119,20 +125,52 @@ export interface ServiceHealth {
 export interface ServiceDetails extends ServiceSummary {
   projectId: string
   workload: string
-  deployment: DeploymentInfo
-  health: ServiceHealth
+  deployment: DeploymentInfo | null
+  health: ServiceHealth | null
 }
 
 export interface ServiceListResponse {
   services: ServiceSummary[]
 }
 
-/** Dynamic workload registration (Spring `POST /projects/{projectId}/services`). */
+/** Phase 1: explicit target + Deployment identity registration contract. */
 export interface CreateServiceRequest {
   name: string
-  namespace?: string
-  image?: string
-  replicas?: number
+  targetId: string
+  namespace: string
+  workloadName: string
+  workloadKind: 'Deployment'
+  selector: Record<string, string>
+}
+
+/* ------------------------------------------------------------ cluster targets */
+
+export interface ClusterTarget {
+  id: string
+  name: string
+  contextName: string
+  credentialRef: string
+  allowedNamespaces: string[]
+  enabled: boolean
+}
+
+export interface ClusterTargetListResponse {
+  targets: ClusterTarget[]
+}
+
+export interface CreateClusterTargetRequest {
+  name: string
+  contextName: string
+  credentialRef: string
+  allowedNamespaces: string[]
+}
+
+export interface UpdateClusterTargetRequest {
+  name: string
+  contextName: string
+  credentialRef: string
+  allowedNamespaces: string[]
+  enabled: boolean
 }
 
 /** Operator-triggered fault injection (`POST /services/{serviceId}/inject-fault`). */
@@ -497,4 +535,56 @@ export interface EvaluationResults {
   }
   /** Per-scenario aggregates computed by the backend from raw trial results. */
   scenario_breakdown?: ScenarioEvaluationBreakdown[]
+}
+
+export interface AiProvider {
+  id: string
+  displayName: string
+  configured: boolean
+  model: string | null
+  contextTokens?: number | null
+  local: boolean
+}
+
+export interface AiProviderListResponse {
+  providers: AiProvider[]
+  selectedProviderId: string | null
+}
+
+export interface AgentEvidence {
+  source: string
+  status: ServiceStatus
+  observedAt: string
+  stale: boolean
+  reason: string | null
+}
+
+export interface AgentProposal {
+  actionType: 'RESTART' | 'ROLLBACK' | 'SCALE'
+  parameters: Record<string, unknown>
+  reason: string
+}
+
+export interface AgentMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface AgentChatRequest {
+  serviceId: string
+  providerId: string
+  conversationId?: string
+  message: string
+  history?: AgentMessage[]
+  externalDataConsent?: boolean
+}
+
+export interface AgentChatResponse {
+  conversationId: string
+  providerId: string
+  model: string
+  answer: string
+  evidence: AgentEvidence
+  proposal: AgentProposal | null
+  securityFlags?: { promptInjectionDetected?: boolean; sanitizedInputs?: string[] }
 }

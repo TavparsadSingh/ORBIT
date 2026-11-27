@@ -3,6 +3,7 @@ import type {
   Action,
   Approval,
   AuditEvent,
+  ClusterTarget,
   Diagnosis,
   EvidenceBundle,
   Incident,
@@ -43,6 +44,24 @@ const EXECUTE_DELAY = 700
 const VERIFY_DELAY = 900
 
 const ALLOWED_ACTIONS = ['RESTART', 'ROLLBACK', 'SCALE'] as const
+
+/** Demo-only targets. The mock never reads a real kubeconfig or cluster. */
+const mockTargets = new Map<string, ClusterTarget[]>()
+
+function targetsFor(projectId: string): ClusterTarget[] {
+  const existing = mockTargets.get(projectId)
+  if (existing) return existing
+  const seeded: ClusterTarget[] = [{
+    id: `target-${projectId}`,
+    name: 'local-kind',
+    contextName: 'kind-orbit-cluster',
+    credentialRef: 'local-kind',
+    allowedNamespaces: ['orbit-demo'],
+    enabled: true,
+  }]
+  mockTargets.set(projectId, seeded)
+  return seeded
+}
 
 const CHECKS_BY_OUTCOME: Record<VerificationStatus, VerificationChecks> = {
   SUCCESS: { kubernetesHealth: 'HEALTHY', deploymentState: 'AVAILABLE', applicationHealth: 'HEALTHY', relevantMetrics: 'STABLE' },
@@ -263,7 +282,7 @@ function makeDiagnosis(record: MockIncidentRecord): Diagnosis {
 
 function healService(serviceId: string, actionType: Action['type']): void {
   const service = store.services.find((entry) => entry.id === serviceId)
-  if (!service) return
+  if (!service || !service.deployment || !service.health) return
   const iso = nowIso()
   service.status = 'HEALTHY'
   service.health.restartsLastHour = 0
@@ -284,6 +303,16 @@ function healService(serviceId: string, actionType: Action['type']): void {
 }
 
 export const mockApi: OrbitApi = {
+  async getAiProviders() {
+    requireSession()
+    throw new ApiCallError('AI_AGENT_UNAVAILABLE', 'The conversational agent is disabled in explicit mock mode.')
+  },
+
+  async chatWithAgent() {
+    requireSession()
+    throw new ApiCallError('AI_AGENT_UNAVAILABLE', 'The conversational agent requires the live backend.')
+  },
+
   async login(req) {
     await delay(READ_DELAY)
     if (req.username !== MOCK_CREDENTIALS.username || req.password !== MOCK_CREDENTIALS.password) {
@@ -309,20 +338,37 @@ export const mockApi: OrbitApi = {
     requireSession()
     await delay(WRITE_DELAY)
     findProject(projectId)
-    const name = req.name?.trim().toLowerCase()
+    const name = req.name?.trim()
     if (!name) {
-      throw new ApiCallError('INVALID_PARAMETERS', 'Service name is required.')
+      throw new ApiCallError('INVALID_PARAMETERS', 'Service display name is required.')
     }
     if (store.services.some((service) => service.name === name)) {
       throw new ApiCallError('INVALID_REQUEST', `Service "${name}" already exists.`)
     }
-    const replicas = Math.max(1, req.replicas ?? 1)
+    const target = targetsFor(projectId).find((candidate) => candidate.id === req.targetId)
+    if (!target || !target.enabled) {
+      throw new ApiCallError('TARGET_DISABLED', 'Select an enabled cluster target.')
+    }
+    const namespace = req.namespace?.trim()
+    if (!namespace || !target.allowedNamespaces.includes(namespace)) {
+      throw new ApiCallError('TARGET_NAMESPACE_DENIED', 'Namespace is not allowed by the target.')
+    }
+    if (!req.workloadName?.trim() || req.workloadKind !== 'Deployment'
+      || !req.selector || Object.keys(req.selector).length === 0) {
+      throw new ApiCallError('INVALID_PARAMETERS', 'Workload name, kind, and selector are required.')
+    }
+    const replicas = 1
     const now = nowIso()
     const service: ServiceDetails = {
-      id: `svc-${name}-${store.services.length + 1}`,
+      id: `svc-${store.services.length + 1}-${now}`,
       name,
-      namespace: req.namespace?.trim() || 'orbit-demo',
+      namespace,
+      targetId: target.id,
       status: 'HEALTHY',
+      source: 'SIMULATOR',
+      observedAt: now,
+      stale: false,
+      reason: 'simulated mock runtime state',
       cpuPercent: 18,
       memoryUsageMb: 196,
       memoryLimitMb: 512,
@@ -330,10 +376,10 @@ export const mockApi: OrbitApi = {
       readyReplicas: replicas,
       desiredReplicas: replicas,
       projectId,
-      workload: `deployment/${name}`,
+      workload: `Deployment / ${req.workloadName.trim()}`,
       deployment: {
-        name,
-        image: req.image?.trim() || `registry.orbit.internal/${name}:v1.0`,
+        name: req.workloadName.trim(),
+        image: null,
         revision: 1,
         previousRevision: null,
         replicas,
@@ -347,10 +393,55 @@ export const mockApi: OrbitApi = {
     return { ...service }
   },
 
+  async getClusterTargets(projectId) {
+    requireSession()
+    await delay(READ_DELAY)
+    findProject(projectId)
+    return { targets: targetsFor(projectId).map((target) => ({ ...target, allowedNamespaces: [...target.allowedNamespaces] })) }
+  },
+
+  async createClusterTarget(projectId, req) {
+    requireSession()
+    await delay(WRITE_DELAY)
+    findProject(projectId)
+    const target: ClusterTarget = {
+      id: `target-${targetsFor(projectId).length + 1}`,
+      name: req.name,
+      contextName: req.contextName,
+      credentialRef: req.credentialRef,
+      allowedNamespaces: [...req.allowedNamespaces],
+      enabled: true,
+    }
+    targetsFor(projectId).push(target)
+    return { ...target }
+  },
+
+  async updateClusterTarget(projectId, targetId, req) {
+    requireSession()
+    await delay(WRITE_DELAY)
+    findProject(projectId)
+    const targets = targetsFor(projectId)
+    const index = targets.findIndex((target) => target.id === targetId)
+    if (index < 0) throw new ApiCallError('NOT_FOUND', 'Cluster target not found.')
+    const updated: ClusterTarget = {
+      id: targetId,
+      name: req.name,
+      contextName: req.contextName,
+      credentialRef: req.credentialRef,
+      allowedNamespaces: [...req.allowedNamespaces],
+      enabled: req.enabled,
+    }
+    targets[index] = updated
+    return { ...updated }
+  },
+
   async injectFault(serviceId, req) {
     requireSession()
     await delay(WRITE_DELAY)
     const service = findService(serviceId)
+    if (!service.health) {
+      throw new ApiCallError('SERVICE_IDENTITY_UNAVAILABLE', 'Service health is unavailable.')
+    }
     const faultType = req.faultType
     service.status = faultType === 'HIGH_LATENCY' ? 'DEGRADED' : 'UNHEALTHY'
     service.cpuPercent = faultType === 'HIGH_LATENCY' ? 94 : 76
@@ -412,9 +503,14 @@ export const mockApi: OrbitApi = {
           cpuPercent: service.cpuPercent ?? (service.status === 'HEALTHY' ? 24 : 82),
           memoryUsageMb: service.memoryUsageMb ?? (service.status === 'HEALTHY' ? 220 : 486),
           memoryLimitMb: service.memoryLimitMb ?? 512,
-          restartCount: service.restartCount ?? service.health.restartsLastHour,
-          readyReplicas: service.readyReplicas ?? service.health.readyReplicas,
-          desiredReplicas: service.desiredReplicas ?? service.deployment.replicas,
+          restartCount: service.restartCount ?? service.health?.restartsLastHour ?? 0,
+          readyReplicas: service.readyReplicas ?? service.health?.readyReplicas ?? 0,
+          desiredReplicas: service.desiredReplicas ?? service.deployment?.replicas ?? 0,
+          targetId: service.targetId ?? null,
+          source: service.source ?? 'SIMULATOR',
+          observedAt: service.observedAt ?? null,
+          stale: service.stale ?? false,
+          reason: service.reason ?? null,
         })),
     }
   },
@@ -428,11 +524,16 @@ export const mockApi: OrbitApi = {
       cpuPercent: service.cpuPercent ?? (service.status === 'HEALTHY' ? 24 : 82),
       memoryUsageMb: service.memoryUsageMb ?? (service.status === 'HEALTHY' ? 220 : 486),
       memoryLimitMb: service.memoryLimitMb ?? 512,
-      restartCount: service.restartCount ?? service.health.restartsLastHour,
-      readyReplicas: service.readyReplicas ?? service.health.readyReplicas,
-      desiredReplicas: service.desiredReplicas ?? service.deployment.replicas,
-      deployment: { ...service.deployment },
-      health: { ...service.health },
+      restartCount: service.restartCount ?? service.health?.restartsLastHour ?? 0,
+      readyReplicas: service.readyReplicas ?? service.health?.readyReplicas ?? 0,
+      desiredReplicas: service.desiredReplicas ?? service.deployment?.replicas ?? 0,
+      targetId: service.targetId ?? null,
+      source: service.source ?? 'SIMULATOR',
+      observedAt: service.observedAt ?? null,
+      stale: service.stale ?? false,
+      reason: service.reason ?? null,
+      deployment: service.deployment ? { ...service.deployment } : null,
+      health: service.health ? { ...service.health } : null,
     }
   },
 

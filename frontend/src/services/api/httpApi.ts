@@ -40,12 +40,20 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 /** Real backend implementation — every path mirrors docs/API_AND_TOOLS.md. */
 export const httpApi: OrbitApi = {
+  getAiProviders: () => request('GET', '/ai/providers'),
+  chatWithAgent: (req) => request('POST', '/agent/chat', req),
   login: (req) => request('POST', '/auth/login', req),
   changeCredentials: (req) => request('POST', '/auth/change-credentials', req),
   getProjects: () => request('GET', '/projects'),
   getServices: (projectId) => request('GET', `/projects/${encodeURIComponent(projectId)}/services`),
   createService: (projectId, req) =>
     request('POST', `/projects/${encodeURIComponent(projectId)}/services`, req),
+  getClusterTargets: (projectId) =>
+    request('GET', `/projects/${encodeURIComponent(projectId)}/cluster-targets`),
+  createClusterTarget: (projectId, req) =>
+    request('POST', `/projects/${encodeURIComponent(projectId)}/cluster-targets`, req),
+  updateClusterTarget: (projectId, targetId, req) =>
+    request('PUT', `/projects/${encodeURIComponent(projectId)}/cluster-targets/${encodeURIComponent(targetId)}`, req),
   injectFault: (serviceId, req) =>
     request('POST', `/services/${encodeURIComponent(serviceId)}/inject-fault`, req),
   getService: (serviceId) => request('GET', `/services/${encodeURIComponent(serviceId)}`),
