@@ -1,5 +1,5 @@
 import { env } from '../../config/env'
-import type { OrbitApi } from './orbitApi'
+import type { ChatRequest, ChatResponse, OrbitApi, ProvidersResponse } from './orbitApi'
 import { ApiCallError } from './types'
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -69,4 +69,10 @@ export const httpApi: OrbitApi = {
   getIncidentAudit: (incidentId) => request('GET', `/incidents/${encodeURIComponent(incidentId)}/audit`),
   getEvaluationResults: () => request('GET', '/evaluation/results'),
   runEvaluationBenchmark: () => request('POST', '/evaluation/run'),
+
+  /** §AI — GET /ai/providers — list configured AI providers */
+  getProviders: () => request<ProvidersResponse>('GET', '/ai/providers'),
+
+  /** §AI — POST /agent/chat — conversational agent with evidence */
+  chatWithAgent: (req: ChatRequest) => request<ChatResponse>('POST', '/agent/chat', req),
 }

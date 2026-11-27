@@ -741,4 +741,36 @@ export const mockApi: OrbitApi = {
     await delay(EXECUTE_DELAY * 3)
     return createEvaluationSnapshot(new Date().toISOString())
   },
+
+  async getProviders() {
+    requireSession()
+    await delay(READ_DELAY)
+    return {
+      providers: [
+        { id: 'ollama', displayName: 'Ollama (local)', configured: true, model: 'llama3.1', local: true },
+        { id: 'openai', displayName: 'OpenAI API', configured: false, model: 'gpt-4o', local: false },
+        { id: 'anthropic', displayName: 'Anthropic API', configured: true, model: 'claude-3.5-sonnet', local: false },
+      ],
+      selectedProviderId: 'ollama',
+    }
+  },
+
+  async chatWithAgent(req) {
+    requireSession()
+    await delay(READ_DELAY)
+    return {
+      conversationId: `conv-${Date.now()}`,
+      providerId: req.providerId,
+      model: 'llama3.1',
+      answer: 'This is a mock response from the AI agent.',
+      evidence: {
+        source: 'kubernetes',
+        status: 'fresh',
+        observedAt: new Date().toISOString(),
+        stale: false,
+        reason: null,
+      },
+      proposal: null,
+    }
+  },
 }

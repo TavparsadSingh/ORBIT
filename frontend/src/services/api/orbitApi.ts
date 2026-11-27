@@ -4,6 +4,8 @@ import type {
   ApprovalDecisionRequest,
   AuditResponse,
   ChangeCredentialsRequest,
+  ChatRequest,
+  ChatResponse,
   CreateIncidentRequest,
   CreateIncidentResponse,
   CreateServiceRequest,
@@ -19,12 +21,16 @@ import type {
   LoginResponse,
   PendingApprovalsResponse,
   ProjectListResponse,
+  ProvidersResponse,
   RecommendationResponse,
   ServiceDetails,
   ServiceListResponse,
   VerificationResponse,
   VerifyActionRequest,
 } from './types'
+
+// Re-export types needed by implementations
+export type { ChatRequest, ChatResponse, ProvidersResponse } from './types'
 
 /**
  * The ORBIT API abstraction every component consumes.
@@ -78,4 +84,10 @@ export interface OrbitApi {
   getEvaluationResults(): Promise<EvaluationResults>
   /** POST /evaluation/run — trigger live benchmark re-run */
   runEvaluationBenchmark(): Promise<EvaluationResults>
+
+  /** §AI — GET /ai/providers — list configured AI providers */
+  getProviders(): Promise<ProvidersResponse>
+
+  /** §AI — POST /agent/chat — conversational agent with evidence */
+  chatWithAgent(req: ChatRequest): Promise<ChatResponse>
 }

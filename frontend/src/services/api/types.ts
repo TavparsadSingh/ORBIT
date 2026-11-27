@@ -498,3 +498,48 @@ export interface EvaluationResults {
   /** Per-scenario aggregates computed by the backend from raw trial results. */
   scenario_breakdown?: ScenarioEvaluationBreakdown[]
 }
+
+/* -------------------------------------------------------------------- agent */
+
+export interface AiProvider {
+  id: string
+  displayName: string
+  configured: boolean
+  model: string
+  local: boolean
+}
+
+export interface ProvidersResponse {
+  providers: AiProvider[]
+  selectedProviderId: string | null
+}
+
+export interface ChatRequest {
+  serviceId: string
+  providerId: string
+  conversationId?: string
+  message: string
+}
+
+export interface ChatEvidence {
+  source: string
+  status: string
+  observedAt: string
+  stale: boolean
+  reason: string | null
+}
+
+export interface ChatProposal {
+  actionType: ActionType
+  parameters: Record<string, unknown>
+  reason: string
+}
+
+export interface ChatResponse {
+  conversationId: string
+  providerId: string
+  model: string
+  answer: string
+  evidence: ChatEvidence
+  proposal: ChatProposal | null
+}
