@@ -295,3 +295,27 @@
 - End-to-end authenticated execute→verify→audit against live cluster not performed
 
 **Conclusion:** Runner is complete and tested for dry-run validation. The 14-vs-20 discrepancy is resolved (single 14-step `PLAN`). Three contract blockers documented from source. All scoped changes verified. Ready for commit on `agent/orbit-kind-e2e`.
+
+### 2026-11-28 10:45 IST — Gate 4 Integration Branch: Compose/Kubectl + Prometheus In-Cluster
+
+- **Changed files:** `.env.example`; `backend/Dockerfile`; `backend/src/main/java/com/orbit/backend/service/KubeconfigResolver.java`; `backend/src/main/java/com/orbit/backend/service/ProjectAuthorizationService.java`; `backend/src/main/java/com/orbit/backend/repository/ProjectMembershipRepository.java`; `backend/src/test/java/com/orbit/backend/ClusterTargetRepositoryTest.java`; `docker-compose.yml`; `infrastructure/k8s/prometheus-deployment.yaml`; `infrastructure/k8s/rbac.yaml`; `infrastructure/prometheus/prometheus.yml`; `STATUS.md`; `ORBIT_IMPLEMENTATION_LOG_2026-11-27.md`.
+- **Change:** Integrated two infrastructure commits onto the ORBIT Gate 4 integration branch (`agent/orbit-gate4-integration`):
+  1. **Compose/Kubectl Readiness** (from 36fd01c): Pinned kubectl v1.37.3 in `backend/Dockerfile`; added `k8s` profile to `docker-compose.yml` with `backend-k8s` service activating `SPRING_PROFILES_ACTIVE=k8s`; externalized credentials via `.env.example` (POSTGRES_PASSWORD, JWT_SECRET, KUBECONFIG).
+  2. **Prometheus In-Cluster Deployment** (from c082d21): Added in-cluster Prometheus Deployment and Service in `infrastructure/k8s/prometheus-deployment.yaml` (namespace `orbit-demo`, serviceAccount `prometheus-sa`, ConfigMap `prometheus-config`); added Prometheus RBAC in `infrastructure/k8s/rbac.yaml` (ServiceAccount, Role, RoleBinding for `kubernetes_sd_configs` with pod/service/endpoints/nodes/namespaces list/watch); updated `infrastructure/prometheus/prometheus.yml` with federate job targeting in-cluster Prometheus via port-forward.
+  3. **Backend Fixes**: Added `@Component` annotation to `KubeconfigResolver` and `@Service` to `ProjectAuthorizationService` to resolve Spring context loading failures (14 ApplicationContext errors); fixed `ProjectMembershipRepository.countByProjectIdAndRole` query method name.
+- **Rationale:** Resolve Compose profile wiring, kubectl version skew, credential externalization, and in-cluster observability stack per the integration plan. Fix backend bean injection failures blocking the full test suite.
+- **Verification:**
+  - `docker compose config` and `docker compose --profile k8s config` both exit 0.
+  - Backend Docker image builds successfully with kubectl v1.37.3 (Client Version: v1.37.3).
+  - `mvn -B -f backend/pom.xml test` → **101 tests passed, 0 failures/errors/skips** (resolves the 14 ApplicationContext errors).
+  - Frontend: `npm ci`, `npm test` (127/127), `npm run lint` (0 errors), `npm run build` (production clean).
+  - AI Service: `pytest` → **8/8 passed**.
+  - Gate 4 Runner: `python -m pytest scripts/e2e/tests/test_gate4_acceptance.py` → **43/43 passed**.
+  - Full stack running in Docker Compose `--profile k8s`: PostgreSQL, backend-k8s, AI service, frontend, Prometheus, Grafana all healthy (health endpoints return 200).
+  - In-cluster Prometheus deployed to Kind (`orbit-demo` namespace); federate target UP via port-forward to `host.docker.internal:9091`.
+  - Gate 4 dry-run acceptance: prerequisites pass (API at localhost:8080 and AI at localhost:8000 reachable); 3 contract blockers documented (namespace policy, health provenance, Ask Orbit endpoints); `--apply` correctly refused per safety design.
+- **Known limits:** 
+  - Contract blockers prevent live `--apply` acceptance run (namespace policy restricts to `orbit-demo`, health provenance not exposed, Ask Orbit endpoints missing).
+  - Port-forward for federate is manual; production setup would need a service mesh or hostPort.
+  - No secrets in `.env` (uses placeholder values); real credentials must be supplied at runtime.
+  - `docs/` was not modified.

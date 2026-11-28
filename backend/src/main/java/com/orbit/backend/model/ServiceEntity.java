@@ -36,6 +36,9 @@ public class ServiceEntity {
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
+    @Column(name = "selector_json")
+    private String selectorJson;
+
     public ServiceEntity() {}
 
     public ServiceEntity(UUID id, UUID projectId, String name, String namespace, String workloadName, String workloadKind, String status) {
@@ -76,4 +79,7 @@ public class ServiceEntity {
 
     public LocalDateTime getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; }
+
+    public String getSelectorJson() { return selectorJson; }
+    public void setSelectorJson(String selectorJson) { this.selectorJson = selectorJson; }
 }

@@ -43,6 +43,23 @@
 
 - All 43 tests pass; Python syntax clean; `git diff --check` clean.
 
+## Latest Work — 2026-11-28 (Integration Branch)
+
+- Integrated two infrastructure commits onto the ORBIT Gate 4 integration branch (`agent/orbit-gate4-integration`):
+  - **Compose/Kubectl Readiness** (from 36fd01c): Pinned kubectl v1.37.3 in `backend/Dockerfile`; added `k8s` profile to `docker-compose.yml` with `backend-k8s` service activating `SPRING_PROFILES_ACTIVE=k8s`; externalized credentials via `.env.example` (POSTGRES_PASSWORD, JWT_SECRET, KUBECONFIG).
+  - **Prometheus In-Cluster Deployment** (from c082d21): Added in-cluster Prometheus Deployment and Service in `infrastructure/k8s/prometheus-deployment.yaml` (namespace `orbit-demo`, serviceAccount `prometheus-sa`, ConfigMap `prometheus-config`); added Prometheus RBAC in `infrastructure/k8s/rbac.yaml` (ServiceAccount, Role, RoleBinding for `kubernetes_sd_configs` with pod/service/endpoints/nodes/namespaces list/watch); updated `infrastructure/prometheus/prometheus.yml` with federate job targeting in-cluster Prometheus via port-forward.
+  - **Backend Fix**: Added `@Component` annotation to `KubeconfigResolver` to resolve Spring context loading failures (14 ApplicationContext errors).
+
+- Validated docker compose config for both default and `k8s` profiles (exit code 0).
+- Built backend Docker image successfully with kubectl v1.37.3 installed.
+- All backend tests pass: 101/101 (including 14 ApplicationContext tests now resolved).
+- All frontend tests pass: 127/127; lint clean; production build clean.
+- All AI service tests pass: 8/8.
+- All Gate 4 runner tests pass: 43/43.
+- Full stack running in Docker Compose with `k8s` profile: PostgreSQL, backend-k8s, AI service, frontend, Prometheus, Grafana all healthy.
+- In-cluster Prometheus deployed to Kind (`orbit-demo` namespace); federate target UP via port-forward to `host.docker.internal:9091`.
+- Gate 4 dry-run acceptance: prerequisites pass (API and AI reachable); 3 contract blockers documented (namespace policy, health provenance, Ask Orbit endpoints); `--apply` correctly refused per safety design.
+
 ## Latest Work — 2026-11-27
 
 - Compared the current backend, Compose, AI, frontend, Kubernetes client, evaluation path, and prior verification against the relevant frozen `docs/` intent; read the docs without editing them.

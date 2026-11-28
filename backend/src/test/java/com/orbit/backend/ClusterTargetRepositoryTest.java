@@ -17,6 +17,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/** Integration test for ClusterTargetRepository with ProjectMembership support. */
 @DataJpaTest
 class ClusterTargetRepositoryTest {
 
@@ -55,9 +56,9 @@ class ClusterTargetRepositoryTest {
 
         membershipRepository.save(new ProjectMembershipEntity(projectId, userId, "PROJECT_ADMIN"));
 
-        assertTrue(membershipRepository.findByIdProjectIdAndIdUserId(projectId, userId).isPresent());
+        assertEquals(1, membershipRepository.findByIdProjectIdAndIdUserId(projectId, userId).size());
         assertEquals(1, membershipRepository.findByIdProjectId(projectId).size());
         assertEquals(1, membershipRepository.findByIdUserId(userId).size());
-        assertEquals(1, membershipRepository.countByIdProjectIdAndRole(projectId, "PROJECT_ADMIN"));
+        assertEquals(1, membershipRepository.countByProjectIdAndRole(projectId, "PROJECT_ADMIN"));
     }
 }

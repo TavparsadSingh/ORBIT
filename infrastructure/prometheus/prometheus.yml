@@ -26,3 +26,17 @@ scrape_configs:
           - "host.docker.internal:8003" # weather-service
         labels:
           environment: "orbit-compose"
+
+  # In-cluster Prometheus (Kind) — requires port-forward or host port mapping
+  # Example: kubectl -n orbit-demo port-forward svc/prometheus 9091:9090
+  # Then accessible at host.docker.internal:9091 from Compose network
+  - job_name: "orbit-kind-prometheus"
+    metrics_path: /federate
+    params:
+      match[]:
+        - '{job="orbit-microservices"}'
+    static_configs:
+      - targets: ["host.docker.internal:9091"]
+        labels:
+          environment: "orbit-kind"
+          cluster: "orbit-cluster"

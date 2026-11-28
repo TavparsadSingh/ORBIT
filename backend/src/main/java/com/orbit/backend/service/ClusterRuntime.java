@@ -19,6 +19,20 @@ public interface ClusterRuntime {
         }
     }
 
+    record WorkloadRegistration(
+            String serviceId,
+            String serviceName,
+            String targetId,
+            String contextName,
+            String credentialRef,
+            Set<String> namespaces,
+            String namespace,
+            String workloadKind,
+            String workloadName,
+            Map<String, String> selector,
+            String shadowReason,
+            int shadowTtlMinutes) {}
+
     Collection<ClusterRuntimeService.ClusterWorkload> getAllWorkloads();
 
     ClusterRuntimeService.ClusterWorkload getWorkload(String serviceId);
@@ -33,8 +47,7 @@ public interface ClusterRuntime {
 
     /**
      * Registers a workload ORBIT may operate on.
-     * {@code workloadName} is the Kubernetes object name (Deployment and app label);
-     * when blank it falls back to {@code serviceName}.
+     * {@code workloadName} is the Kubernetes object name (Deployment and app label); when blank it falls back to {@code serviceName}.
      */
     void registerWorkload(String serviceId, String serviceName, String workloadName,
                           String namespace, String image, int desiredReplicas);
