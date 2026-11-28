@@ -18,6 +18,31 @@
 - Source review found Phase 0 safety gaps: execution can default unknown action types to rollback, parse invalid parameters permissively, and skip fresh policy evaluation; approval lookup can fall back to the last record. The plan prioritizes these before live mutation verification.
 - Read-only runtime checks confirmed deployed service-account RBAC. A temporary k8s-profile backend run verified live HTTP health for three registered services without cluster mutations. The Ollama model pull and 20-prompt direct screening completed; no AI-service integration is verified. No implementation code changed in this work slice.
 
+## Latest Work — 2026-11-28
+
+- Rewrote the Gate 4 end-to-end acceptance runner (`scripts/e2e/gate4_acceptance.py`) from scratch to enforce truthful reporting, hard safety boundaries, and exact API contract compliance (source-verified against backend and AI service at commit c5272e27).
+  - Single source of truth for the 14 acceptance steps (resolves the prior 14-step vs 20-sub-result discrepancy).
+  - Default dry-run performs zero mutations; `--apply` required for any cluster or API mutation; cleanup deletes only runner-created resources.
+  - Explicit `BLOCKED` and `NOT_RUN` statuses; no partial verification is ever labelled `PASS`; exit codes: 0=VERIFIED, 1=FAILED, 2=INCOMPLETE (dry run), 3=BLOCKED, 4=SAFETY_VIOLATION.
+  - Credentials and tokens are never printed or persisted (redaction layer).
+  - Three contract blockers recorded from source: namespace policy (orbit-demo only), missing service-health provenance, and missing Ask Orbit endpoints (frontend calls /api/v1/agent/chat which does not exist in backend).
+  - Runner refuses `--apply` before any mutation when blockers exist; dry-run reports `BLOCKED`/`NOT_RUN` honestly.
+  - Full contract regression tests for every endpoint field, ID prefix (`action-`, `app-`, `verify-`, `INC-`), payload shape, and verification freshness.
+
+- Created focused, hermetic test suite (`scripts/e2e/tests/test_gate4_acceptance.py`, 43 tests) covering:
+  - Namespace safety (rejects protected namespaces, uppercase, empty).
+  - Step accounting (14 unique steps, status derivation precedence: FAIL > BLOCKED > NOT_RUN).
+  - Dry-run zero-mutation guarantee (no POST, no kubectl mutations, no credentials).
+  - Unreachable services reported as BLOCKED with transport errors, exit nonzero.
+  - Apply guard: mutations refused before first change when contract blockers exist.
+  - Cleanup scoping (reverse creation order, namespace last, never touches orbit-demo).
+  - API contract regression (ActionResource.state, ApprovalDto.status, RecommendationResponse.action.type, verifyMode body, flat verification response, evidence bundle keys, shadow-state detection, diagnosis fallback-rules rejection).
+  - Full happy path: 12 PASS, 2 BLOCKED (health provenance + Ask Orbit), overall BLOCKED, exit 3.
+  - Failed step halts apply, exits nonzero, no false pass.
+  - Secret hygiene (password/token never in result JSON).
+
+- All 43 tests pass; Python syntax clean; `git diff --check` clean.
+
 ## Latest Work — 2026-11-27
 
 - Compared the current backend, Compose, AI, frontend, Kubernetes client, evaluation path, and prior verification against the relevant frozen `docs/` intent; read the docs without editing them.
@@ -146,14 +171,12 @@ All decisions are frozen in `docs/DECISION_LOG.md`. Key highlights:
 
 ## Next AI Agent Task
 
-**Source-vs-spec review:** See `IMPLEMENTATION_VS_SPEC.md`. Prior test counts below have not been independently re-verified in the current environment.
+**Gate 4 Acceptance Runner** — complete and tested.
 
-**All Tasks 5-10 complete.** The ORBIT Live MVP is now fully closed-loop:
-
-- **Completed**: AI recommendation plumbing from `POST /ai/v1/diagnose` through `IncidentController` with structured `tool`/`parameters`/`reason` preservation, PolicyEngine validation, and safety guard enforcement
-- **Completed**: Real K8s evidence gathering via `KubernetesClusterAdapter` with kubectl argv-only ProcessBuilder (SEC-07) and Prometheus fallback
-- **Completed**: Safety guards in `ActionController` (404 for unknown actionId, 409 for non-EXECUTED verification) and `PolicyEngine` (targetRevision bounds for ROLLBACK)
-- **Completed**: Database migration `V2__reconcile_entities.sql` reconciling all JPA entities; `application-postgres.yml` with fail-closed JWT_SECRET/DB_PASSWORD. `V3__align_json_columns_with_entities.sql` (working tree) now converts the six `JSONB` payload columns to `TEXT` so `ddl-auto: validate` passes.
-- **Completed**: Authenticated live load test (`scripts/load_test.py`) and evaluation live mode (`system_c_orbit.py`) with real control-plane loop
-- **Completed**: Twelve-book study-notes suite in `docs/study-notes/` (architecture map, file manifest, tech stack, seven technology handbooks, concepts/error catalogue, 68-entry viva bank)
-- **Next**: Launch full-stack demo with `start-orbit.ps1` and follow `TOMORROW_DEMO_AND_VIVA_GUIDE.md`; validate `k8s` profile against Kind cluster and live Prometheus scraping; activate the `postgres` profile (V1 → V2 → V3) and commit the pending config fixes
+- Runner (`scripts/e2e/gate4_acceptance.py`) and focused tests (`scripts/e2e/tests/`) implement the full Intent→Evidence→Reasoning→Control→Verification loop with 14 steps, dry-run default, hard safety guards, and truthful reporting.
+- 43 hermetic tests pass; all verify API contracts from source.
+- Three contract blockers identified and recorded: (1) KubernetesClusterAdapter restricts all workloads to `orbit-demo` namespace, blocking disposable test namespaces; (2) Service health provenance (source/stale/reason) is internal, not exposed by any controller; (3) Ask Orbit conversational endpoints (`/api/v1/agent/chat`, `/api/v1/ai/providers`) called by frontend do not exist in backend or AI service.
+- Dry-run against unreachable services exits 3 (BLOCKED) with transport errors; dry-run with cluster reachable exits 2 (INCOMPLETE) with only prerequisites attempted.
+- `--apply` is refused before any mutation due to blockers; runner reports `BLOCKED` not `VERIFIED`.
+- No live Kind acceptance run has been attempted (blocked by contract gaps); the runner is ready for dry-run validation today.
+- Source-vs-spec review: see `IMPLEMENTATION_VS_SPEC.md`. Prior test counts have not been independently re-verified in the current environment.
