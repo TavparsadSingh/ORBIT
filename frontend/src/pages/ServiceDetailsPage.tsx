@@ -112,31 +112,43 @@ export default function ServiceDetailsPage() {
             <dd>
               <code>{service.workload}</code>
             </dd>
-            <dt>Image</dt>
-            <dd>
-              <code>{service.deployment.image}</code>
-            </dd>
-            <dt>Revision</dt>
-            <dd>
-              {service.deployment.revision}
-              {service.deployment.previousRevision !== null && (
-                <span className="muted"> (previous: {service.deployment.previousRevision})</span>
-              )}
-            </dd>
+            {service.deployment && (
+              <>
+                <dt>Image</dt>
+                <dd>
+                  <code>{service.deployment.image ?? '—'}</code>
+                </dd>
+                <dt>Revision</dt>
+                <dd>
+                  {service.deployment.revision}
+                  {service.deployment.previousRevision !== null && (
+                    <span className="muted"> (previous: {service.deployment.previousRevision})</span>
+                  )}
+                </dd>
+              </>
+            )}
           </dl>
           <dl className="kv">
-            <dt>Replicas</dt>
-            <dd>
-              {service.deployment.availableReplicas}/{service.deployment.replicas} available
-            </dd>
-            <dt>Ready replicas</dt>
-            <dd>{service.health.readyReplicas}</dd>
-            <dt>Restarts (last hour)</dt>
-            <dd>{service.health.restartsLastHour}</dd>
-            <dt>Last scanned</dt>
-            <dd>{formatDateTime(service.health.lastScannedAt)}</dd>
-            <dt>Deployment updated</dt>
-            <dd>{formatDateTime(service.deployment.updatedAt)}</dd>
+            {service.deployment && (
+              <>
+                <dt>Replicas</dt>
+                <dd>
+                  {service.deployment.availableReplicas}/{service.deployment.replicas} available
+                </dd>
+                <dt>Deployment updated</dt>
+                <dd>{service.deployment.updatedAt ? formatDateTime(service.deployment.updatedAt) : '—'}</dd>
+              </>
+            )}
+            {service.health && (
+              <>
+                <dt>Ready replicas</dt>
+                <dd>{service.health.readyReplicas}</dd>
+                <dt>Restarts (last hour)</dt>
+                <dd>{service.health.restartsLastHour}</dd>
+                <dt>Last scanned</dt>
+                <dd>{formatDateTime(service.health.lastScannedAt)}</dd>
+              </>
+            )}
           </dl>
         </div>
 
@@ -156,7 +168,7 @@ export default function ServiceDetailsPage() {
           <div className="util-restarts">
             <span className="util-label">Pod restarts</span>
             <span className={`restart-count ${(service.restartCount ?? 0) > 0 ? 'restart-count-warn' : ''}`}>
-              {service.restartCount ?? service.health.restartsLastHour}
+              {service.restartCount ?? service.health?.restartsLastHour ?? 0}
             </span>
           </div>
         </div>

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import type { FormEvent } from 'react'
 import { api } from '../../services/api'
 import { Button } from '../Button'
@@ -13,10 +13,35 @@ interface Props {
 export function RegisterServiceModal({ isOpen, onClose, onServiceCreated }: Props) {
   const [name, setName] = useState('')
   const [namespace, setNamespace] = useState('orbit-demo')
-  const [image, setImage] = useState('')
-  const [replicas, setReplicas] = useState(2)
+  const [targetId, setTargetId] = useState('')
+  const [workloadName, setWorkloadName] = useState('')
+  const [selectorKey, setSelectorKey] = useState('app')
+  const [selectorValue, setSelectorValue] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [targets, setTargets] = useState<Array<{ id: string; name: string }>>([])
+
+  // Load targets when modal opens
+  useEffect(() => {
+    if (!isOpen) return
+    let cancelled = false
+    const loadTargets = async () => {
+      try {
+        const projects = await api.getProjects()
+        const projectId = projects.projects[0]?.id
+        if (projectId) {
+          const response = await api.getClusterTargets(projectId)
+          if (!cancelled) {
+            setTargets(response.targets.filter(t => t.enabled))
+          }
+        }
+      } catch {
+        // Targets optional for now
+      }
+    }
+    loadTargets()
+    return () => { cancelled = true }
+  }, [isOpen])
 
   if (!isOpen) return null
 
@@ -24,6 +49,18 @@ export function RegisterServiceModal({ isOpen, onClose, onServiceCreated }: Prop
     e.preventDefault()
     if (!name.trim()) {
       setError('Service name is required.')
+      return
+    }
+    if (!targetId) {
+      setError('Cluster target is required.')
+      return
+    }
+    if (!workloadName.trim()) {
+      setError('Workload name is required.')
+      return
+    }
+    if (!selectorValue.trim()) {
+      setError('Selector value is required.')
       return
     }
 
@@ -36,10 +73,12 @@ export function RegisterServiceModal({ isOpen, onClose, onServiceCreated }: Prop
       if (!projectId) throw new Error('No project is available to receive the service.')
 
       await api.createService(projectId, {
-        name: name.trim().toLowerCase(),
+        name: name.trim(),
+        targetId,
         namespace: namespace.trim(),
-        image: image.trim() || `registry.orbit.internal/${name.trim().toLowerCase()}:v1.0`,
-        replicas,
+        workloadName: workloadName.trim(),
+        workloadKind: 'Deployment',
+        selector: { [selectorKey.trim()]: selectorValue.trim() },
       })
 
       onServiceCreated()
@@ -64,7 +103,7 @@ export function RegisterServiceModal({ isOpen, onClose, onServiceCreated }: Prop
         <form onSubmit={handleSubmit}>
           <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <p className="field-hint" style={{ margin: 0 }}>
-              Provisions a Kubernetes Deployment descriptor and initializes live state in the Cluster Runtime.
+              Registers a workload on a cluster target. The workload must already exist in the target namespace.
             </p>
 
             {error && <NoticeBar tone="danger" text={error} onClose={() => setError(null)} />}
@@ -77,10 +116,7 @@ export function RegisterServiceModal({ isOpen, onClose, onServiceCreated }: Prop
                 type="text"
                 placeholder="e.g. notification-hub, checkout-api"
                 value={name}
-                onChange={(e) => {
-                  setName(e.target.value)
-                  if (!image) setImage(`registry.orbit.internal/${e.target.value.toLowerCase()}:v1.0`)
-                }}
+                onChange={(e) => setName(e.target.value)}
                 required
               />
             </div>
@@ -98,27 +134,58 @@ export function RegisterServiceModal({ isOpen, onClose, onServiceCreated }: Prop
             </div>
 
             <div className="field-group">
-              <label className="field-label" htmlFor="svc-image">Container Image</label>
+              <label className="field-label" htmlFor="svc-target">Cluster Target</label>
+              <select
+                id="svc-target"
+                className="text-input"
+                value={targetId}
+                onChange={(e) => setTargetId(e.target.value)}
+                required
+                disabled={targets.length === 0}
+              >
+                <option value="">Select a cluster target</option>
+                {targets.map((t) => (
+                  <option key={t.id} value={t.id}>{t.name}</option>
+                ))}
+                {targets.length === 0 && <option value="" disabled>No enabled targets available</option>}
+              </select>
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="svc-workload">Workload Name</label>
               <input
-                id="svc-image"
+                id="svc-workload"
                 className="text-input"
                 type="text"
-                placeholder="registry.orbit.internal/app:v1.0"
-                value={image}
-                onChange={(e) => setImage(e.target.value)}
+                placeholder="e.g. notification-hub"
+                value={workloadName}
+                onChange={(e) => setWorkloadName(e.target.value)}
+                required
               />
             </div>
 
             <div className="field-group">
-              <label className="field-label" htmlFor="svc-replicas">Desired Replicas (1–5)</label>
+              <label className="field-label" htmlFor="svc-selector-key">Selector Key</label>
               <input
-                id="svc-replicas"
+                id="svc-selector-key"
                 className="text-input"
-                type="number"
-                min={1}
-                max={5}
-                value={replicas}
-                onChange={(e) => setReplicas(parseInt(e.target.value, 10) || 1)}
+                type="text"
+                placeholder="e.g. app"
+                value={selectorKey}
+                onChange={(e) => setSelectorKey(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="svc-selector-value">Selector Value</label>
+              <input
+                id="svc-selector-value"
+                className="text-input"
+                type="text"
+                placeholder="e.g. notification-hub"
+                value={selectorValue}
+                onChange={(e) => setSelectorValue(e.target.value)}
                 required
               />
             </div>

@@ -156,7 +156,7 @@ function imagePullEvidence(service: ServiceDetails): EvidenceBundle {
         { name: 'payments_request_rate', value: '0.0/s', state: 'WARNING' },
       ],
     },
-    deployment: { ...service.deployment },
+    deployment: { ...service.deployment! },
   }
 }
 
@@ -186,7 +186,7 @@ function crashLoopEvidence(service: ServiceDetails): EvidenceBundle {
         { name: 'orders_request_rate', value: '0.0/s', state: 'WARNING' },
       ],
     },
-    deployment: { ...service.deployment },
+    deployment: { ...service.deployment! },
   }
 }
 
@@ -215,7 +215,7 @@ function oomEvidence(service: ServiceDetails): EvidenceBundle {
         { name: 'payments_http_error_rate', value: '2.1%', state: 'WARNING' },
       ],
     },
-    deployment: { ...service.deployment },
+    deployment: { ...service.deployment! },
   }
 }
 
@@ -242,15 +242,17 @@ function latencyEvidence(service: ServiceDetails): EvidenceBundle {
         { name: 'inventory_connection_pool_usage', value: '20/20', state: 'WARNING' },
       ],
     },
-    deployment: { ...service.deployment },
+    deployment: { ...service.deployment! },
   }
 }
 
 function genericEvidence(service: ServiceDetails): EvidenceBundle {
   const degraded = service.status !== 'HEALTHY'
+  const deployment = service.deployment!
+  const health = service.health!
   const metrics: MetricSummary[] = [
-    { name: `${service.name}_ready_replicas`, value: `${service.health.readyReplicas}/${service.deployment.replicas}`, state: degraded ? 'WARNING' : 'OK' },
-    { name: `${service.name}_restarts_last_hour`, value: String(service.health.restartsLastHour), state: service.health.restartsLastHour > 0 ? 'WARNING' : 'OK' },
+    { name: `${service.name}_ready_replicas`, value: `${health.readyReplicas}/${deployment.replicas}`, state: degraded ? 'WARNING' : 'OK' },
+    { name: `${service.name}_restarts_last_hour`, value: String(health.restartsLastHour), state: health.restartsLastHour > 0 ? 'WARNING' : 'OK' },
     { name: `${service.name}_http_error_rate`, value: degraded ? '1.3%' : '0.1%', state: degraded ? 'WARNING' : 'OK' },
   ]
   return {
@@ -260,7 +262,7 @@ function genericEvidence(service: ServiceDetails): EvidenceBundle {
           name: `${service.name}-5d7c9f4a6-p2m4q`,
           phase: 'Running',
           ready: degraded ? '1/2' : '2/2',
-          restarts: service.health.restartsLastHour,
+          restarts: health.restartsLastHour,
         },
       ],
       notes: `Current cluster state for ${service.namespace}/${service.name} at scan time.`,
@@ -272,7 +274,7 @@ function genericEvidence(service: ServiceDetails): EvidenceBundle {
       ? [{ time: '2026-10-07T10:08:02+05:30', level: 'WARN', message: 'request latency above threshold (780ms)' }]
       : [{ time: '2026-10-07T10:05:00+05:30', level: 'INFO', message: 'health check OK' }],
     metrics: { summary: metrics },
-    deployment: { ...service.deployment },
+    deployment: { ...deployment },
   }
 }
 
@@ -647,7 +649,7 @@ const seededAudit: Record<string, AuditEvent[]> = {
 export function createMockStore(): MockStore {
   return {
     projects: [{ id: 'project-1', name: 'ORBIT Demo' }],
-    services: services.map((service) => ({ ...service, deployment: { ...service.deployment }, health: { ...service.health } })),
+    services: services.map((service) => ({ ...service, deployment: { ...service.deployment! }, health: { ...service.health! } })),
     incidents: [seedIncident001(), seedIncident002(), seedIncident003(), seedIncident004()],
     audit: Object.fromEntries(Object.entries(seededAudit).map(([id, events]) => [id, events.map((event) => ({ ...event })) ])),
     counters: { incident: 5, diagnosis: 4, action: 4, approval: 4, verification: 3 },

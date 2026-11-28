@@ -102,7 +102,7 @@ export default function ServicesPage() {
             <tbody>
               {view.services.map((service) => {
                 const incident = activeIncidentByService.get(service.id)
-                const restarts = service.restartCount ?? service.health.restartsLastHour
+                const restarts = service.restartCount ?? service.health?.restartsLastHour ?? 0
                 return (
                   <tr key={service.id}>
                     <td>
@@ -135,7 +135,7 @@ export default function ServicesPage() {
                         {restarts}
                       </span>
                     </td>
-                    <td className="mono">{service.deployment.image}</td>
+                    <td className="mono">{service.deployment?.image ?? '—'}</td>
                     <td>
                       {incident ? (
                         <Link to={`/incidents/${incident.id}`}>
