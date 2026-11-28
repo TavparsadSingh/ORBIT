@@ -1,4 +1,5 @@
 # docker-compose.yml — ORBIT Full-Stack Production & Evaluation Orchestration
+# Credentials are externalized via .env file (see .env.example). Never commit real secrets.
 services:
   # ==============================================================================
   # 1. PostgreSQL 17 Control-Plane Database
@@ -8,17 +9,15 @@ services:
     container_name: orbit-postgres
     restart: unless-stopped
     environment:
-      # Must match backend/src/main/resources/application-postgres.yml
-      # (jdbc:postgresql://localhost:5432/orbit, username orbit_user).
-      POSTGRES_DB: orbit
-      POSTGRES_USER: orbit_user
-      POSTGRES_PASSWORD: orbit_password
+      POSTGRES_DB: ${POSTGRES_DB:-orbit}
+      POSTGRES_USER: ${POSTGRES_USER:-orbit_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     ports:
       - "5432:5432"
     volumes:
       - orbit-postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U orbit_user -d orbit"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-orbit_user} -d ${POSTGRES_DB:-orbit}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -28,6 +27,11 @@ services:
   # ==============================================================================
   # 2. ORBIT Control Plane Backend (Spring Boot 3.5 + Java 21)
   # ==============================================================================
+  # Default: simulator runtime (no Kubernetes). Use `docker compose --profile k8s up`
+  # to also start the real Kubernetes adapter (backend-k8s).
+  # Requires: Kind cluster running, kubeconfig with API server reachable from container
+  # (e.g., via host.docker.internal:6443 on Docker Desktop).
+  # The kubeconfig must point to an accessible API server endpoint, NOT 127.0.0.1.
   backend:
     build:
       context: ./backend
@@ -38,14 +42,12 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/orbit
-      SPRING_DATASOURCE_USERNAME: orbit_user
-      SPRING_DATASOURCE_PASSWORD: orbit_password
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-orbit}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-orbit_user}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
       SPRING_JPA_HIBERNATE_DDL_AUTO: update
       AI_SERVICE_BASE_URL: http://ai-service:8000
-      JWT_SECRET: orbit-docker-compose-jwt-signing-secret-key-2026
-      # Optional live Kubernetes mode: run with --profile k8s and mount a kubeconfig.
-      # SPRING_PROFILES_ACTIVE: k8s
+      JWT_SECRET: ${JWT_SECRET}
     ports:
       - "8080:8080"
     # Optional read-only kubeconfig mount for `@Profile("k8s")`:
@@ -53,6 +55,17 @@ services:
       - ${KUBECONFIG:-~/.kube/config}:/home/orbituser/.kube/config:ro
     networks:
       - orbit-net
+
+  # Backend with live Kubernetes adapter (activated via --profile k8s)
+  # Extends the base backend but activates SPRING_PROFILES_ACTIVE=k8s
+  backend-k8s:
+    extends:
+      service: backend
+    container_name: orbit-backend-k8s
+    environment:
+      SPRING_PROFILES_ACTIVE: k8s
+    profiles:
+      - k8s
 
   # ==============================================================================
   # 3. ORBIT AI Service (FastAPI + LangGraph + Ollama Client)

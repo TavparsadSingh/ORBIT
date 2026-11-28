@@ -20,7 +20,9 @@ COPY --from=builder /build/target/*.jar app.jar
 
 # kubectl is required only by the optional Spring profile "k8s".
 # The official binary is static, so it runs on Alpine without extra libraries.
-ARG KUBECTL_VERSION=v1.31.4
+# Kubernetes 1.37 (Kind default) supports kubectl within n±1 minor version skew.
+# v1.37.3 matches the server version; v1.36.7 (n-1) is also supported.
+ARG KUBECTL_VERSION=v1.37.3
 ARG TARGETARCH
 RUN apk add --no-cache curl ca-certificates && \
     curl -fsSLo /usr/local/bin/kubectl \
