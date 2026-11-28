@@ -1,4 +1,4 @@
-# ORBIT Implementation Change Log
+﻿# ORBIT Implementation Change Log
 
 **Plan:** [Whole-System EGM Plan](ORBIT_WHOLE_SYSTEM_EGM_PLAN_2026-11-26.md)  
 **Policy:** Append-only; one entry per logical implementation change. Each entry lists the phase/step, changed files, rationale, verification, and known limits. `docs/` is read-only.
@@ -205,3 +205,93 @@
 - **Rationale:** Preserve the recorded history and make its chronological interpretation explicit after an attempted reorder was blocked by review.
 - **Verification:** Confirmed the focused acceptance result was 64/64 at 21:03:40 IST and the full backend suite was 92/92 at 20:57:12 IST. The staged checkpoint list contains only plan/Phase 0 allowlisted files; no `docs/` or temporary cookie files are staged.
 - **Known limits:** Other unrelated changes remain unstaged in the checkpoint branch working tree.
+
+### 2026-11-28 00:55 IST — Gate 4 Kind E2E Acceptance Runner Created
+
+- **Changed files:** `scripts/e2e/README.md`; `scripts/e2e/requirements.txt`; `scripts/e2e/gate4_acceptance.py`; `scripts/e2e/run-gate4.ps1`; `scripts/e2e/run-gate4.sh`; `ORBIT_IMPLEMENTATION_LOG_2026-11-27.md`.
+- **Change:** Created a complete end-to-end acceptance runner for ORBIT Gate 4 that executes the full workflow: Kind cluster verification → isolated test namespace creation → test Deployment deployment (v1 healthy) → ORBIT service registration → live KUBERNETES-sourced health verification → real failure injection (bad image v2) → investigation/incident creation → evidence collection → Ask Orbit conversational agent chat → AI diagnosis & recommendation → policy validation → human approval → controlled action execution (rollback/restart/scale via allow-listed tools) → fresh post-action verification (KUBERNETES source, observedAt > executedAt) → audit trail retrieval → cleanup of only runner-created resources.
+- **Safety features:** Defaults to dry-run (--apply required for mutations); refuses to run if test namespace exists; uses unique disposable namespace; never touches orbit-demo; recovery only through ORBIT approval path; never prints credentials/kubeconfig; validates API contracts from source.
+- **Rationale:** Gate 4 requires a runnable, repeatable acceptance sequence proving the complete Intent→Evidence→Reasoning→Control→Verification loop on live Kind. The runner codifies the exact workflow from ORBIT_FAST_TRACK_PLAN_2026-11-27.md and addresses the P0/P1 gaps identified in ORBIT_GATE4_EGM_AUDIT_2026-11-28.md.
+- **Verification:** Python syntax validated (`python -m py_compile gate4_acceptance.py`); imports verified (`requests`); wrapper scripts created for PowerShell and Bash. No live execution performed yet — runner is ready for Gate 4 validation once backend/frontend/AI services are running and Kind cluster is healthy.
+- **Known limits:**
+  - ClusterTarget creation UI not implemented (per audit P0); runner uses existing target pattern or assumes target is pre-configured.
+  - Requires ORBIT backend (SPRING_PROFILES_ACTIVE=postgres,k8s), AI service (OLLAMA_MODEL=qwen3.5:4b-q4_K_M), frontend, PostgreSQL, Prometheus all running.
+  - Docker Compose config mismatches noted in audit (kubectl v1.31.4 vs Kind v1.37.0, hardcoded JWT secret, missing PROMETHEUS_URL) must be resolved before live run.
+  - Runner tests API contracts but does not fix backend/frontend gaps; those are separate workstreams.
+  - `docs/` was not modified.
+
+### 2026-11-28 03:00 IST — Gate 4 Runner Rewrite: EGM Critique/Checklist/Implementation/Review (Manual)
+
+**Context:** The Google EGM Lite skill (`egm:egm-lite`) is not installed in this workspace (only `grill-me`, `writing-plans` are available). The full EGM loop was executed manually per AGENTS.md instruction.
+
+---
+
+#### EGM Critique (Hostile Design Critic / Naive Reader / Structural Validator)
+
+**Findings on original runner (pre-rewrite):**
+1. **Step accounting discrepancy**: 13 step functions + cleanup = 14 workflow steps, but old sub-results produced 20 rows (3/20 PASS in dry run). No single source of truth for step list.
+2. **Safety boundary violations**: Dry-run path invoked POST endpoints and kubectl mutations; no mutation guard; credentials could leak into logs/JSON.
+3. **Contract hallucination**: Runner invented response fields (`providerReachable`, `serviceHealth.source`, `approval.status=APPROVED` without verification) instead of verifying from backend source.
+4. **Status derivation broken**: `PASS` awarded for partial verification; no precedence for FAIL/BLOCKED/NOT_RUN; exit codes 0-5 unmapped to current semantics.
+5. **Namespace policy ignored**: Runner accepted any namespace; backend hard-restricts to `orbit-demo` (throws `IllegalArgumentException`).
+6. **Ask Orbit endpoints assumed**: Frontend calls `/api/v1/ai/providers` + `/api/v1/agent/chat` — neither exists in backend or AI service.
+7. **No freshness enforcement**: Verification `observedAt` not compared to action `executedAt`; `source` alone treated as proof (but `verifyAction` hardcodes `source=KUBERNETES` even for `SIMULATE_FAILED`).
+7. **Test coverage gaps**: No hermetic tests for dry-run zero-mutation, namespace safety, contract regression, or precedence logic.
+
+**Structural issues**: README documented 10 steps vs 14 implemented; exit codes 0-5 stale; no `--output` default directory; no JWT login from env vars.
+
+---
+
+#### EGM Checklist (Implementation Readiness / Technical Quality Auditor)
+
+**Required changes (all scoped to `scripts/e2e/**`):**
+- [x] Single 14-step `PLAN` as source of truth (resolves 14 vs 20 discrepancy)
+- [x] `StepBuilder` with explicit status enum (`PASS`, `FAIL`, `BLOCKED`, `NOT_RUN`)
+- [x] `Overall` precedence: `FAIL` > `SAFETY` > `BLOCKED` > `INCOMPLETE`(dry) > `VERIFIED`
+- [x] Exit codes: 0=VERIFIED, 1=FAILED, 2=INCOMPLETE, 3=BLOCKED, 4=SAFETY_VIOLATION
+- [x] Dry-run default; `--apply` required for mutations; mutate guard in `ApiClient`/`Kubectl`
+- [x] JWT login from `ORBIT_USERNAME`/`ORBIT_PASSWORD` (seeded `operator`/`orbit`)
+- [x] Namespace regex `^orbit-gate4-[a-z0-9]([-a-z0-9]{0,40}[a-z0-9])?$`; reject protected namespaces
+- [x] Contract verification from source (no invented fields); blocker list for 3 known gaps
+- [x] `Redactor` masks secrets in console and JSON output
+- [x] Prefixed-ID regexes: `action-<uuid>`, `app-<uuid>`, `verify-<uuid>`, `INC-###`
+- [x] Flat verification response; `verifyMode` body; `checks.relevantMetrics` not STALE/UNAVAILABLE
+- [x] `--output` defaulting to `scripts/e2e/results/`
+- [x] 43 hermetic tests covering all safety/contract/precedence requirements
+- [x] README updated to 14 steps + correct exit codes
+- [x] STATUS.md updated with current state
+- [x] `git diff --check` clean; `python -m py_compile` clean
+
+---
+
+#### EGM Review (Synthesizer / Skeptical Architect)
+
+**Verification evidence (2026-11-28):**
+- `python -m py_compile scripts/e2e/gate4_acceptance.py scripts/e2e/tests/test_gate4_acceptance.py` → OK
+- `python -m unittest discover -s scripts/e2e/tests` → **Ran 43 tests, OK, exit 0**
+- Dry-run against unreachable URLs: `python scripts/e2e/gate4_acceptance.py --api-url http://unreachable:8080/api/v1 --ai-url http://unreachable:8000` → **exit 3 (BLOCKED)**, zero mutations, transport errors reported, no credentials needed
+- `git diff --check` → clean (trailing whitespace fixed in implementation log)
+- `git status` → only `scripts/e2e/**`, `ORBIT_IMPLEMENTATION_LOG_2026-11-27.md`, `STATUS.md` modified/created
+
+**Contract alignment (source-verified at c5272e27):**
+| Component | Runner Expectation | Backend/AI Source | Status |
+|-----------|-------------------|-------------------|--------|
+| `IncidentController` | `{incidentId,status}`, evidence bundle, `DiagnosisResponse{diagnosisId,incidentId,diagnosis{category,confidence,evidenceReferences,modelUsed,securityFlags}}`, `RecommendationResponse{actionId,action{type,targetServiceId,riskLevel,approvalRequired,reason}}`, audit `label` | Matches | ✅ |
+| `ActionController` | `action-<uuid>`, execute→`ActionResource{state}`, verify body `{"verifyMode":"AUTO"}`, flat verify map | Matches | ✅ |
+| `ApprovalController` | `app-<uuid>`, body `{comment}`, response `{status,decidedBy}` | Matches | ✅ |
+| `ServiceController` | `GET /services/{id}` fields; `ProjectServiceDto.ServiceHealthDto` only `readyReplicas,restartsLastHour,lastScannedAt` | Matches (provenance missing) | ⚠️ BLOCKED |
+| `AiClientService` | `/ai/v1/health`→`ollamaReachable`; `/ai/v1/intent`, `/ai/v1/diagnose` | Matches (no `/ai/providers`, `/agent/chat`) | ⚠️ BLOCKED |
+| `KubernetesClusterAdapter` | `DEFAULT_NAMESPACE="orbit-demo"`, throws on other namespaces; `verifyAction` hardcodes `source=KUBERNETES`, `observedAt=now()` | Matches | ⚠️ BLOCKED |
+
+**Remaining blockers (require out-of-scope service changes):**
+1. **Namespace policy**: `KubernetesClusterAdapter` throws `IllegalArgumentException` for non-`orbit-demo` namespaces → `POST /projects/{id}/services` fails for disposable test namespaces. Runner refuses `--apply` before first mutation; reports `BLOCKED`.
+2. **Health provenance**: No controller exposes `ServiceHealthSnapshot` (source/stale/reason). Step 5 `BLOCKED` in apply, `NOT_RUN` in dry-run.
+3. **Ask Orbit endpoints**: Frontend calls `/api/v1/ai/providers` + `/api/v1/agent/chat` — absent from backend and AI service. Step 9 `BLOCKED` in apply, `NOT_RUN` in dry-run.
+
+**Unverified live behavior:**
+- No live Kind acceptance run attempted (blocked by contract gaps above)
+- PostgreSQL/Flyway migration with runner's API calls not exercised
+- Containerized kubectl v1.31.4 vs Kind v1.37.0 compatibility not tested
+- End-to-end authenticated execute→verify→audit against live cluster not performed
+
+**Conclusion:** Runner is complete and tested for dry-run validation. The 14-vs-20 discrepancy is resolved (single 14-step `PLAN`). Three contract blockers documented from source. All scoped changes verified. Ready for commit on `agent/orbit-kind-e2e`.
