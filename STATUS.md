@@ -46,17 +46,25 @@
 ## Latest Work — 2026-11-28 (Integration Branch)
 
 - Integrated two infrastructure commits onto the ORBIT Gate 4 integration branch (`agent/orbit-gate4-integration`):
-  - **Compose/Kubectl Readiness** (from 36fd01c): Pinned kubectl v1.37.3 in `backend/Dockerfile`; added `k8s` profile to `docker-compose.yml` with `backend-k8s` service activating `SPRING_PROFILES_ACTIVE=k8s`; externalized credentials via `.env.example` (POSTGRES_PASSWORD, JWT_SECRET, KUBECONFIG).
+  - **Compose/Kubectl Readiness** (from 36fd01c): Pinned kubectl v1.37.3 in `backend/Dockerfile`; externalized credentials via `.env.example` (POSTGRES_PASSWORD, JWT_SECRET, KUBECONFIG). The commit's `k8s` Compose profile / `backend-k8s` service was replaced by the `docker-compose.k8s.yml` overlay — see the fixes below for why.
   - **Prometheus In-Cluster Deployment** (from c082d21): Added in-cluster Prometheus Deployment and Service in `infrastructure/k8s/prometheus-deployment.yaml` (namespace `orbit-demo`, serviceAccount `prometheus-sa`, ConfigMap `prometheus-config`); added Prometheus RBAC in `infrastructure/k8s/rbac.yaml` (ServiceAccount, Role, RoleBinding for `kubernetes_sd_configs` with pod/service/endpoints/nodes/namespaces list/watch); updated `infrastructure/prometheus/prometheus.yml` with federate job targeting in-cluster Prometheus via port-forward.
   - **Backend Fix**: Added `@Component` annotation to `KubeconfigResolver` to resolve Spring context loading failures (14 ApplicationContext errors).
 
-- Validated docker compose config for both default and `k8s` profiles (exit code 0).
+- **Integration fixes found during live verification (post-commit):**
+  - `docker-compose.k8s.yml` (new overlay): the source commit's `backend-k8s` profile service could not work — Compose always starts profile-less services, so `backend` and `backend-k8s` ran together, collided on host port 8080, and shared the `backend` DNS name on `orbit-net` (non-deterministic nginx upstream). Replaced it with an overlay that reconfigures the single `backend` service (`SPRING_PROFILES_ACTIVE=k8s`, joined to the external `kind` network): `docker compose -f docker-compose.yml -f docker-compose.k8s.yml up -d`.
+  - `docker-compose.yml`: removed `backend-k8s` and the alias workaround; restored `frontend.depends_on: backend` (safe now that `backend` is a single service in both modes).
+  - `frontend/Dockerfile`: healthcheck probe changed from `localhost:80` to `127.0.0.1:80` (inside the container `localhost` resolves to `::1` while nginx listens on IPv4, producing a false `unhealthy`).
+  - `.env.example`: corrected the Kubernetes guidance — `host.docker.internal` fails TLS verification (not a Kind API server SAN); use the overlay plus a container kubeconfig pointing at `https://orbit-cluster-control-plane:6443`.
+  - `.gitignore`: ignore `kubeconfig*.yaml` etc. (kubeconfigs contain client private keys) and `scripts/e2e/results/` (generated runner output).
+
+- Validated `docker compose config` for the default file and for the `docker-compose.k8s.yml` overlay (exit code 0; one `backend` service in both).
 - Built backend Docker image successfully with kubectl v1.37.3 installed.
 - All backend tests pass: 101/101 (including 14 ApplicationContext tests now resolved).
 - All frontend tests pass: 127/127; lint clean; production build clean.
 - All AI service tests pass: 8/8.
 - All Gate 4 runner tests pass: 43/43.
-- Full stack running in Docker Compose with `k8s` profile: PostgreSQL, backend-k8s, AI service, frontend, Prometheus, Grafana all healthy.
+- Full stack running via the overlay: PostgreSQL, `backend`, AI service, frontend, Prometheus, Grafana all healthy; frontend serves `/` and proxies `/api/v1/health` and `/ai/v1/health` (200).
+- Containerized `kubectl` (v1.37.3) inside `backend` lists the 8 `orbit-demo` pods over a TLS-verified connection; backend logs show `The following 1 profile is active: "k8s"` and the adapter registering orders/payments/inventory.
 - In-cluster Prometheus deployed to Kind (`orbit-demo` namespace); federate target UP via port-forward to `host.docker.internal:9091`.
 - Gate 4 dry-run acceptance: prerequisites pass (API and AI reachable); 3 contract blockers documented (namespace policy, health provenance, Ask Orbit endpoints); `--apply` correctly refused per safety design.
 

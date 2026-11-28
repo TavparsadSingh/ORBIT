@@ -51,9 +51,19 @@ env/
 .env.*
 !.env.example
 
+# Kubernetes credential material (kubeconfigs contain client private keys)
+kubeconfig*.yaml
+kubeconfig*.yml
+kubeconfig*.json
+.kube/
+!infrastructure/**/kubeconfig*.yaml
+
 # Logs
 *.log
 logs/
+
+# Gate 4 acceptance runner output (timestamped, machine-generated)
+scripts/e2e/results/
 
 # OS-generated files
 .DS_Store

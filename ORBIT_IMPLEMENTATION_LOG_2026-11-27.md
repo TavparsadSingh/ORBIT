@@ -319,3 +319,46 @@
   - Port-forward for federate is manual; production setup would need a service mesh or hostPort.
   - No secrets in `.env` (uses placeholder values); real credentials must be supplied at runtime.
   - `docs/` was not modified.
+
+### 2026-11-28 11:20 IST - Gate 4 Integration: live-verification fixes
+
+- **Changed files:** `docker-compose.yml`; `frontend/Dockerfile`; `.env.example`; `.gitignore`; `STATUS.md`; `ORBIT_IMPLEMENTATION_LOG_2026-11-27.md`.
+- **Change:** Four defects surfaced only when the integrated stack was actually started with `--profile k8s`, and were fixed:
+  1. **Frontend could not reach the backend.** `backend-k8s` extends `backend` but has its own service name, so the nginx upstream `proxy_pass http://backend:8080` had no resolvable host and the frontend crash-looped. Gave `backend-k8s` the network alias `backend` on `orbit-net`.
+  2. **Host port 8080 collision.** `frontend.depends_on: backend` pulled the simulator backend in alongside `backend-k8s`, and both bind `8080`. Removed the hard dependency; both backends publish the `backend` alias and are mutually exclusive runtime modes.
+  3. **Containerized kubectl could not verify the Kind API server TLS.** `host.docker.internal` is not a SAN on the Kind certificate. Added the external `kind` docker network, attached `backend-k8s` to it, and pointed the container kubeconfig at `https://orbit-cluster-control-plane:6443` (an in-cert DNS name).
+  4. **False frontend `unhealthy`.** The healthcheck probed `http://localhost:80`; inside the container `localhost` resolves to `::1` while nginx listens on IPv4, so the probe was refused. Changed to `127.0.0.1:80`.
+  - Also corrected the `.env.example` Kubernetes guidance (it previously recommended the non-working `host.docker.internal`) and added kubeconfig credential patterns to `.gitignore` (kubeconfigs embed client private keys).
+- **Rationale:** The integration commit compiled and passed unit tests but the stack was not runnable under `--profile k8s`. These are wiring/config fixes only; no application logic, policy, approval, verification, or `docs/` change.
+- **Verification:**
+  - `docker compose config -q` and `docker compose --profile k8s config -q` both exit 0.
+  - Default-profile `up --dry-run` succeeds without the `kind` network present (external network is only resolved for `backend-k8s`).
+  - `docker ps`: `orbit-frontend` healthy, `orbit-backend-k8s` healthy, `orbit-postgres`, `orbit-ai-service` healthy.
+  - `http://localhost/` = 200; `http://localhost/api/v1/health` = `{"status":"UP"}`; `http://localhost/ai/v1/health` = 200 (nginx proxies resolve).
+  - `docker exec orbit-backend-k8s kubectl ... version --client` = v1.37.3; `get pods -n orbit-demo` returns the live workloads over a TLS-verified connection.
+  - Backend startup log: `The following 1 profile is active: "k8s"` and `[K8s-Adapter] register -> deployment/{orders,payments,inventory}-service in orbit-demo`.
+  - Test suites unchanged by these edits (no source-code changes): backend 101/101, frontend 127/127, AI 8/8, Gate 4 runner 43/43 + 12 subtests.
+- **Known limits:**
+  - The `kind` external network requires a running Kind cluster only for `--profile k8s`; a fresh machine must run `kind create cluster` (or remove that profile's use) first.
+  - The kubeconfig for the container is a local, gitignored artifact; it is not provisioned automatically.
+  - The three Gate 4 contract blockers (namespace policy, health provenance, Ask Orbit endpoints) are unchanged.
+  - `docs/` was not modified.
+
+### 2026-11-28 11:30 IST - Correction: k8s Compose profile replaced by an overlay file
+
+- **Supersedes:** the `backend-k8s` / `--profile k8s` mechanism described in the 2026-11-28 11:20 and 10:45 entries.
+- **Changed files:** `docker-compose.yml`; `docker-compose.k8s.yml` (new); `.env.example`; `STATUS.md`; `ORBIT_IMPLEMENTATION_LOG_2026-11-27.md`.
+- **Why the profile could not work:** Compose always starts services that declare no profile. `docker compose --profile k8s up` therefore started BOTH `backend` (simulator) and `backend-k8s`. Observed: `orbit-backend` came up without a host port binding (8080 already held by `orbit-backend-k8s`) while still joining `orbit-net` under the DNS name `backend`, so the frontend's nginx upstream could resolve to the simulator backend instead of the live one. Making the simulator backend profiled would break the documented default `docker compose up`; giving the variants different host ports would not fix the shared DNS name.
+- **Change:** deleted the `backend-k8s` service and replaced it with `docker-compose.k8s.yml`, an overlay that reconfigures the single `backend` service: `SPRING_PROFILES_ACTIVE=k8s`, joined to the external `kind` network, keeping host port 8080 and the `backend` DNS name. Usage: `docker compose -f docker-compose.yml -f docker-compose.k8s.yml up -d`. The `kind` network declaration moved out of the base file into the overlay, so the default file has no Kind dependency. `frontend.depends_on: backend` is restored because `backend` is now one service in both modes. `.env.example` guidance updated to the overlay command.
+- **Rationale:** One service, one DNS name, one port binding per mode. Preserves the intent of the source commit (activate the live Kubernetes adapter) without the duplicate-service defect.
+- **Verification:**
+  - `docker compose config -q` and `docker compose -f docker-compose.yml -f docker-compose.k8s.yml config -q` both exit 0; `config --services` lists exactly one `backend` in each mode.
+  - `docker compose -f docker-compose.yml -f docker-compose.k8s.yml up -d` -> `orbit-backend` `Up (healthy)`, attached to both `kind` and `orbit-network` with DNS names `orbit-backend`, `backend`.
+  - Backend log: `The following 1 profile is active: "k8s"`, `Started OrbitBackendApplication`, and `[K8s-Adapter] register -> deployment/{orders,payments,inventory}-service in orbit-demo`.
+  - `docker exec orbit-backend kubectl ... get pods -n orbit-demo` returns 8 pods over TLS verification.
+  - `http://localhost/` = 200; `http://localhost/api/v1/health` = `{"status":"UP"}`; `http://localhost/ai/v1/health` = 200; `http://localhost:8080/api/v1/health` = `{"status":"UP"}`.
+  - No application source changed, so backend 101/101, frontend 127/127, AI 8/8 and Gate 4 runner 43/43 remain the current suite results.
+- **Known limits:**
+  - The overlay requires a running Kind cluster and a container-reachable kubeconfig (`KUBECONFIG`); it is not usable on a machine without Kind.
+  - Three Gate 4 contract blockers (namespace policy, health provenance, Ask Orbit endpoints) are unchanged.
+  - `docs/` was not modified.

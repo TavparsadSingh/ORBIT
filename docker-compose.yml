@@ -27,11 +27,15 @@ services:
   # ==============================================================================
   # 2. ORBIT Control Plane Backend (Spring Boot 3.5 + Java 21)
   # ==============================================================================
-  # Default: simulator runtime (no Kubernetes). Use `docker compose --profile k8s up`
-  # to also start the real Kubernetes adapter (backend-k8s).
-  # Requires: Kind cluster running, kubeconfig with API server reachable from container
-  # (e.g., via host.docker.internal:6443 on Docker Desktop).
-  # The kubeconfig must point to an accessible API server endpoint, NOT 127.0.0.1.
+  # Default: simulator runtime (no Kubernetes profile active).
+  # Live Kubernetes mode uses the overlay file, not a Compose profile:
+  #   docker compose -f docker-compose.yml -f docker-compose.k8s.yml up -d
+  # A Compose `--profile k8s` service cannot be used here: services without a
+  # profile always start, so a second `backend-k8s` service would run alongside
+  # this one, collide on host port 8080, and answer to the same `backend` DNS
+  # name on orbit-net. The overlay reconfigures this single service instead.
+  # Requires: Kind cluster running, kubeconfig with an API server endpoint
+  # reachable from the container (NOT 127.0.0.1).
   backend:
     build:
       context: ./backend
@@ -55,17 +59,6 @@ services:
       - ${KUBECONFIG:-~/.kube/config}:/home/orbituser/.kube/config:ro
     networks:
       - orbit-net
-
-  # Backend with live Kubernetes adapter (activated via --profile k8s)
-  # Extends the base backend but activates SPRING_PROFILES_ACTIVE=k8s
-  backend-k8s:
-    extends:
-      service: backend
-    container_name: orbit-backend-k8s
-    environment:
-      SPRING_PROFILES_ACTIVE: k8s
-    profiles:
-      - k8s
 
   # ==============================================================================
   # 3. ORBIT AI Service (FastAPI + LangGraph + Ollama Client)
@@ -99,6 +92,9 @@ services:
         VITE_USE_MOCK: "false"
     container_name: orbit-frontend
     restart: unless-stopped
+    # `backend` is a single service in both modes (the k8s overlay only
+    # reconfigures it), so a hard dependency is safe and keeps the nginx
+    # upstream `proxy_pass http://backend:8080` resolvable.
     depends_on:
       - backend
       - ai-service

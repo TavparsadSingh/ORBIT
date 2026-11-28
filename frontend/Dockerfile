@@ -49,7 +49,10 @@ COPY --from=builder /app/dist /usr/share/nginx/html
 
 EXPOSE 80 5173
 
+# Use 127.0.0.1, not localhost: inside the container `localhost` resolves to
+# ::1 first, while nginx listens on IPv4 (0.0.0.0:80), so a localhost probe is
+# refused and reports a false unhealthy state.
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget -qO- http://localhost:80/ || exit 1
+    CMD wget -qO- http://127.0.0.1:80/ || exit 1
 
 CMD ["nginx", "-g", "daemon off;"]

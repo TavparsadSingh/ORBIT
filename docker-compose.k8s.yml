@@ -1,0 +1,35 @@
+# docker-compose.k8s.yml — ORBIT live-Kubernetes overlay
+#
+# Reconfigures the single `backend` service for the real Kubernetes adapter.
+# Use it on top of the base file, never alone:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.k8s.yml up -d
+#
+# Why an overlay and not a `--profile k8s` service: Compose always starts
+# services that have no profile, so a second `backend-k8s` service would run
+# alongside `backend`, collide on host port 8080, and share the `backend` DNS
+# name on orbit-net (making the frontend's nginx upstream non-deterministic).
+#
+# Requirements:
+#   - A running Kind cluster.
+#   - KUBECONFIG pointing at a container-reachable kubeconfig. The `kind`
+#     docker network is joined below so the API server can be reached by its
+#     certificate DNS name (orbit-cluster-control-plane:6443). Do NOT use
+#     host.docker.internal: it is not a SAN on the Kind API server certificate
+#     and TLS verification fails.
+#
+# This file contains no secrets. The kubeconfig path is supplied via KUBECONFIG.
+
+services:
+  backend:
+    environment:
+      SPRING_PROFILES_ACTIVE: k8s
+    networks:
+      - orbit-net
+      - kind
+
+networks:
+  # Created by `kind create cluster`. Marked external so Compose never tries to
+  # create or remove it.
+  kind:
+    external: true
