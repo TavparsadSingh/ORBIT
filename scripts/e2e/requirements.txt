@@ -1,0 +1,2 @@
+# ORBIT Gate 4 E2E Acceptance Runner Dependencies
+requests>=2.31.0
