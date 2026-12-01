@@ -24,7 +24,7 @@ public class AiClientService {
             ObjectMapper objectMapper) {
         this.restTemplate = builder
                 .setConnectTimeout(Duration.ofSeconds(3))
-                .setReadTimeout(Duration.ofSeconds(30))
+                .setReadTimeout(Duration.ofSeconds(120))
                 .build();
         this.baseUrl = baseUrl.replaceAll("/+$", "");
         this.objectMapper = objectMapper;
@@ -41,46 +41,48 @@ public class AiClientService {
                 return response.getBody();
             }
         } catch (Exception e) {
-            // Offline fallback
+            throw new ApiException("AI_SERVICE_UNAVAILABLE",
+                    "Configured AI provider is unavailable; intent parsing did not produce an action proposal.",
+                    HttpStatus.SERVICE_UNAVAILABLE);
         }
+        throw new ApiException("AI_SERVICE_UNAVAILABLE",
+                "Configured AI provider returned no intent; no action proposal was created.",
+                HttpStatus.SERVICE_UNAVAILABLE);
+    }
 
-        // Local fallback parser
-        String text = query.toLowerCase();
-        String actionType = "ROLLBACK";
-        String failureType = "CrashLoopBackOff";
-        String targetService = "orders";
-        Map<String, Object> parameters = new HashMap<>();
-
-        if (text.contains("payment")) targetService = "payments";
-        if (text.contains("inventory")) targetService = "inventory";
-
-        if (text.contains("scale") || text.contains("traffic") || text.contains("latency")) {
-            actionType = "SCALE";
-            failureType = "HighLatency";
-            parameters.put("replicas", 3);
-        } else if (text.contains("oom") || text.contains("memory")) {
-            actionType = "SCALE";
-            failureType = "OOMKilled";
-            parameters.put("replicas", 3);
-        } else if (text.contains("image") || text.contains("pull")) {
-            actionType = "ROLLBACK";
-            failureType = "ImagePullBackOff";
-            parameters.put("targetRevision", 1);
-        } else if (text.contains("restart")) {
-            actionType = "RESTART";
-            failureType = "TransientError";
-        } else {
-            parameters.put("targetRevision", 1);
+    public Map<String, Object> listProviders() {
+        try {
+            ResponseEntity<Map> response = restTemplate.getForEntity(baseUrl + "/ai/v1/providers", Map.class);
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                return response.getBody();
+            }
+        } catch (Exception ignored) {
+            // Return a stable error without exposing an upstream response or credentials.
         }
+        throw new ApiException("AI_SERVICE_UNAVAILABLE",
+                "AI provider configuration could not be loaded.", HttpStatus.SERVICE_UNAVAILABLE);
+    }
 
-        return Map.of(
-                "actionType", actionType,
-                "targetService", targetService,
-                "failureType", failureType,
-                "parameters", parameters,
-                "confidence", 0.90,
-                "reasoning", "Locally inferred operational intent for " + targetService
-        );
+    public Map<String, Object> chat(String providerId, List<Map<String, String>> messages,
+                                    Map<String, Object> evidence) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        Map<String, Object> payload = Map.of(
+                "providerId", providerId,
+                "messages", messages,
+                "evidence", evidence);
+        try {
+            ResponseEntity<Map> response = restTemplate.postForEntity(
+                    baseUrl + "/ai/v1/chat", new HttpEntity<>(payload, headers), Map.class);
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                return response.getBody();
+            }
+        } catch (Exception ignored) {
+            // Do not expose provider URLs, keys, or raw upstream error bodies.
+        }
+        throw new ApiException("AI_PROVIDER_UNAVAILABLE",
+                "The selected AI provider is unavailable or returned an invalid response.",
+                HttpStatus.SERVICE_UNAVAILABLE);
     }
 
     public Map<String, Object> requestDiagnosis(Map<String, Object> incident, Map<String, Object> evidence) {

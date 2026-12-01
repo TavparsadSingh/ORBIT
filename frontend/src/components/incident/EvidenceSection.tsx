@@ -77,7 +77,7 @@ function DeploymentDetails({ evidence }: { evidence: EvidenceBundle }) {
         {deployment.availableReplicas}/{deployment.replicas} available
       </dd>
       <dt>Updated</dt>
-      <dd>{formatDateTime(deployment.updatedAt)}</dd>
+      <dd>{deployment.updatedAt ? formatDateTime(deployment.updatedAt) : 'Unavailable'}</dd>
     </dl>
   )
 }

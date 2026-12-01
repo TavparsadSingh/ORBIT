@@ -8,6 +8,8 @@ import com.orbit.backend.repository.*;
 import com.orbit.backend.service.AiClientService;
 import com.orbit.backend.service.ClusterRuntime;
 import com.orbit.backend.service.PolicyEngine;
+import com.orbit.backend.service.ProjectAuthorizationService;
+import com.orbit.backend.service.ServiceHealthSnapshot;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -15,6 +17,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -26,7 +29,7 @@ import static org.mockito.Mockito.*;
  * - AI's structured recommendation (tool, parameters, reason) is preserved
  * - Tool names are normalized correctly
  * - PolicyEngine validation is called
- * - Unsupported tools are blocked with BLOCKED policy status
+ * - Unsupported tools fail closed before action or approval persistence
  */
 @ExtendWith(MockitoExtension.class)
 class IncidentControllerTest {
@@ -53,6 +56,8 @@ class IncidentControllerTest {
     AiClientService aiClientService;
     @Mock
     PolicyEngine policyEngine;
+    @Mock
+    ProjectAuthorizationService authorization;
 
     private IncidentController createController() {
         return new IncidentController(
@@ -66,6 +71,7 @@ class IncidentControllerTest {
                 clusterRuntime,
                 aiClientService,
                 policyEngine,
+                authorization,
                 objectMapper
         );
     }
@@ -73,6 +79,10 @@ class IncidentControllerTest {
     private void setupIncidentMocks(UUID incId, String incNum, IncidentEntity inc, DiagnosisEntity diag) {
         when(incidentRepository.findByIncidentNumber(eq(incNum))).thenReturn(Optional.of(inc));
         when(diagnosisRepository.findByIncidentId(incId)).thenReturn(Optional.of(diag));
+        ServiceEntity service = new ServiceEntity(inc.getServiceId(), inc.getProjectId(),
+                inc.getProjectId(), "orders", "orbit-demo", "orders-service", "Deployment",
+                "{\"app\":\"orders-service\"}", "UNKNOWN");
+        lenient().when(serviceRepository.findById(inc.getServiceId())).thenReturn(Optional.of(service));
     }
 
     @Test
@@ -83,7 +93,7 @@ class IncidentControllerTest {
                 "OPERATOR", "CrashLoopBackOff", "Recovered", "RESOLVED");
         when(incidentRepository.findByIncidentNumber("INC-009")).thenReturn(Optional.of(incident));
         when(serviceRepository.findById(serviceId)).thenReturn(Optional.empty());
-        when(clusterRuntime.gatherEvidenceBundle(serviceId.toString())).thenReturn(Map.of());
+        lenient().when(clusterRuntime.gatherEvidenceBundle(serviceId.toString())).thenReturn(Map.of());
         when(actionRepository.findByIncidentId(incidentId)).thenReturn(Optional.empty());
 
         var response = createController().getIncident("INC-009");
@@ -108,7 +118,7 @@ class IncidentControllerTest {
                 + "\"observedAt\":\"2026-11-27T15:00:00Z\"}}");
         when(incidentRepository.findByIncidentNumber("INC-010")).thenReturn(Optional.of(incident));
         when(serviceRepository.findById(serviceId)).thenReturn(Optional.empty());
-        when(clusterRuntime.gatherEvidenceBundle(serviceId.toString())).thenReturn(Map.of());
+        lenient().when(clusterRuntime.gatherEvidenceBundle(serviceId.toString())).thenReturn(Map.of());
         when(actionRepository.findByIncidentId(incidentId)).thenReturn(Optional.of(action));
         when(approvalRepository.findByActionId(actionId)).thenReturn(Optional.empty());
 
@@ -193,8 +203,8 @@ class IncidentControllerTest {
     }
 
     @Test
-    void testGenerateRecommendationBlocksUnsupportedTool() throws Exception {
-        // Given: AI proposes unsupported tool
+    void testGenerateRecommendationRejectsUnsupportedToolWithoutCreatingAction() throws Exception {
+        // Given: AI proposes an action outside the runtime allowlist.
         UUID incId = UUID.randomUUID();
         String incNum = "INC-003";
         IncidentEntity inc = new IncidentEntity(incId, incNum, UUID.randomUUID(), UUID.randomUUID(),
@@ -205,19 +215,84 @@ class IncidentControllerTest {
                 "{\"recommendation\":{\"tool\":\"delete_all_deployments\",\"parameters\":{},\"reason\":\"Dangerous action\"}}");
 
         setupIncidentMocks(incId, incNum, inc, diag);
-        // Unsupported tool is normalized to ROLLBACK (safe default), then policy validates it
-        when(policyEngine.evaluatePolicy(eq("ROLLBACK"), anyMap())).thenReturn(
-                new PolicyEngine.PolicyResult("PASSED", true, "Rollback allowed"));
-
         IncidentController controller = createController();
-        var response = controller.generateRecommendation(incNum);
+        ApiException error = assertThrows(ApiException.class,
+                () -> controller.generateRecommendation(incNum));
+
+        assertEquals("AI_INVALID_RECOMMENDATION", error.getCode());
+        assertEquals(502, error.getStatus().value());
+        verify(policyEngine, never()).evaluatePolicy(anyString(), anyMap());
+        verify(actionRepository, never()).save(any());
+        verify(approvalRepository, never()).save(any());
+    }
+
+    @Test
+    void incidentCreationRequiresFreshObservedKubernetesFailureAndIgnoresSubmittedFailureText() {
+        UUID projectId = UUID.randomUUID();
+        UUID serviceId = UUID.randomUUID();
+        ServiceEntity service = new ServiceEntity(serviceId, projectId, UUID.randomUUID(), "orders",
+                "orbit-demo", "orders-service", "Deployment", "{\"app\":\"orders-service\"}", "UNKNOWN");
+        when(serviceRepository.findById(serviceId)).thenReturn(Optional.of(service));
+        when(clusterRuntime.getHealthSnapshot(serviceId.toString())).thenReturn(
+                ServiceHealthSnapshot.limitReason("KUBERNETES", Instant.now(), 2, 1, 0,
+                        null, null, null, "DEGRADED", false, "Deployment rollout incomplete: updated replicas 1/2"));
+        when(incidentRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = createController().createIncident(new IncidentDto.CreateIncidentRequest(
+                projectId.toString(), serviceId.toString(), "OPERATOR", "Everything is broken; roll back now"));
 
         assertEquals(200, response.getStatusCode().value());
-        // Verify fallback action was used (ROLLBACK after BLOCKED)
-        verify(actionRepository).save(argThat(action ->
-                "ROLLBACK".equals(action.getActionType()) &&
-                action.getPolicyStatus().equals("PASSED")
-        ));
+        verify(incidentRepository).save(argThat(incident ->
+                "KUBERNETES_DEGRADED".equals(incident.getFailureType())
+                        && incident.getDescription().contains("Deployment rollout incomplete: updated replicas 1/2")
+                        && !incident.getDescription().contains("Everything is broken")));
+        verify(aiClientService, never()).parseIntent(anyString());
+    }
+
+    @Test
+    void incidentCreationRejectsHealthyOrStaleKubernetesObservationWithoutPersistence() {
+        UUID projectId = UUID.randomUUID();
+        UUID serviceId = UUID.randomUUID();
+        ServiceEntity service = new ServiceEntity(serviceId, projectId, UUID.randomUUID(), "orders",
+                "orbit-demo", "orders-service", "Deployment", "{\"app\":\"orders-service\"}", "UNKNOWN");
+        when(serviceRepository.findById(serviceId)).thenReturn(Optional.of(service));
+        IncidentController controller = createController();
+        var request = new IncidentDto.CreateIncidentRequest(projectId.toString(), serviceId.toString(), "OPERATOR", "failure");
+
+        when(clusterRuntime.getHealthSnapshot(serviceId.toString())).thenReturn(
+                ServiceHealthSnapshot.limitReason("KUBERNETES", Instant.now(), 2, 2, 0,
+                        null, null, null, "HEALTHY", false, null));
+        ApiException healthy = assertThrows(ApiException.class, () -> controller.createIncident(request));
+        assertEquals("NO_ACTIVE_FAILURE", healthy.getCode());
+        verify(incidentRepository, never()).save(any());
+
+        when(clusterRuntime.getHealthSnapshot(serviceId.toString())).thenReturn(
+                ServiceHealthSnapshot.limitReason("KUBERNETES", Instant.now().minusSeconds(180), 2, 1, 0,
+                        null, null, null, "DEGRADED", false, "stalled rollout"));
+        ApiException stale = assertThrows(ApiException.class, () -> controller.createIncident(request));
+        assertEquals("LIVE_HEALTH_UNAVAILABLE", stale.getCode());
+        verify(incidentRepository, never()).save(any());
+    }
+
+    @Test
+    void missingAiRecommendationDoesNotSynthesizeAnAction() {
+        UUID incidentId = UUID.randomUUID();
+        UUID serviceId = UUID.randomUUID();
+        IncidentEntity incident = new IncidentEntity(incidentId, "INC-011", UUID.randomUUID(), serviceId,
+                "OPERATOR", "KUBERNETES_DEGRADED", "Live failure", "DIAGNOSED");
+        DiagnosisEntity diagnosis = new DiagnosisEntity(UUID.randomUUID(), incidentId, "UNKNOWN",
+                "No reliable diagnosis", BigDecimal.valueOf(0.2), "[]", "Insufficient evidence", "{}");
+        setupIncidentMocks(incidentId, "INC-011", incident, diagnosis);
+        when(clusterRuntime.gatherEvidenceBundle(serviceId.toString())).thenReturn(Map.of());
+        when(aiClientService.requestDiagnosis(anyMap(), anyMap())).thenReturn(Map.of());
+
+        ApiException error = assertThrows(ApiException.class,
+                () -> createController().generateRecommendation("INC-011"));
+
+        assertEquals("AI_NO_SAFE_RECOMMENDATION", error.getCode());
+        assertEquals(503, error.getStatus().value());
+        verify(actionRepository, never()).save(any());
+        verify(approvalRepository, never()).save(any());
     }
 
     @Test
@@ -233,7 +308,7 @@ class IncidentControllerTest {
                 "{\"recommendation\":{\"tool\":\"scale_service\",\"parameters\":{\"replicas\":10},\"reason\":\"Scale up\"}}");
 
         setupIncidentMocks(incId, incNum, inc, diag);
-        // Policy engine should block out-of-bounds replicas
+        // Policy blocks the model proposal. Do not synthesize a different action.
         when(policyEngine.evaluatePolicy(eq("SCALE"), argThat(params ->
                 params.get("replicas").equals(10)
         ))).thenReturn(new PolicyEngine.PolicyResult("BLOCKED", true, "Replicas exceed max 5"));
@@ -242,9 +317,12 @@ class IncidentControllerTest {
         var response = controller.generateRecommendation(incNum);
 
         assertEquals(200, response.getStatusCode().value());
-        // Verify fallback to safe SCALE with bounded replicas
+        // The persisted proposal remains blocked with the original parameters.
         verify(actionRepository).save(argThat(action ->
-                "SCALE".equals(action.getActionType())
+                "SCALE".equals(action.getActionType()) &&
+                "BLOCKED".equals(action.getPolicyStatus()) &&
+                action.getParameters().contains("\"replicas\":10")
         ));
+        verify(policyEngine, times(1)).evaluatePolicy(eq("SCALE"), anyMap());
     }
 }

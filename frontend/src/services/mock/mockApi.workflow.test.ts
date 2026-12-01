@@ -128,7 +128,7 @@ describe('successful closed-loop workflow', () => {
 
     const after = await run(mockApi.getService('svc-payments'))
     expect(after.status).toBe('HEALTHY')
-    expect(after.health.restartsLastHour).toBe(0)
+    expect(after.health?.restartsLastHour).toBe(0)
   })
 })
 

@@ -1,4 +1,6 @@
 spring:
+  profiles:
+    default: k8s
   application:
     name: orbit-backend
   datasource:

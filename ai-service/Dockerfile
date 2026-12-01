@@ -19,8 +19,9 @@ EXPOSE 8000
 
 ENV PYTHONUNBUFFERED=1 \
     OLLAMA_BASE_URL="http://host.docker.internal:11434" \
-    OLLAMA_MODEL="qwen2.5-coder:7b" \
-    OLLAMA_TIMEOUT_SECONDS=25.0
+    OLLAMA_MODEL="qwen3.5:4b-q4_K_M" \
+    OLLAMA_NUM_CTX=16384 \
+    OLLAMA_TIMEOUT_SECONDS=90.0
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/ai/v1/health')" || exit 1

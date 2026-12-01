@@ -13,5 +13,5 @@ function normalizeApiBaseUrl(value: string | undefined): string {
 
 export const env = {
   apiBaseUrl: normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL),
-  useMock: readBoolean(import.meta.env.VITE_USE_MOCK, true),
+  useMock: readBoolean(import.meta.env.VITE_USE_MOCK, false),
 } as const

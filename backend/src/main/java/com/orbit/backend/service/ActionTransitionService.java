@@ -18,7 +18,7 @@ import java.util.*;
 @Service
 public class ActionTransitionService {
 
-    public static final int FINGERPRINT_VERSION = 1;
+    public static final int FINGERPRINT_VERSION = 2;
 
     private final ApprovalRepository approvalRepository;
     private final ActionRepository actionRepository;
@@ -191,6 +191,7 @@ public class ActionTransitionService {
 
     public boolean fingerprintMatches(ApprovalEntity approval, ActionEntity action, ServiceEntity service) {
         if (approval == null || action == null || service == null
+                || service.getClusterTargetId() == null
                 || approval.getFingerprintVersion() == null
                 || approval.getFingerprintVersion() != FINGERPRINT_VERSION
                 || approval.getApprovedFingerprint() == null) return false;
@@ -242,13 +243,23 @@ public class ActionTransitionService {
 
     private String canonicalFingerprint(ActionEntity action, ServiceEntity service,
                                         Map<String, Object> parameters) throws Exception {
+        if (service.getClusterTargetId() == null) {
+            throw new IllegalStateException("service has no cluster target");
+        }
+        JsonNode selectorNode = objectMapper.reader()
+                .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .readTree(service.getSelectorJson() == null ? "{}" : service.getSelectorJson());
+        if (selectorNode == null || !selectorNode.isObject() || selectorNode.isEmpty()) {
+            throw new IllegalStateException("service selector is unavailable");
+        }
         Map<String, Object> canonical = new TreeMap<>();
         canonical.put("actionId", action.getId().toString());
         canonical.put("actionType", action.getActionType().trim().toUpperCase(Locale.ROOT));
-        canonical.put("clusterTargetId", null);
+        canonical.put("clusterTargetId", service.getClusterTargetId().toString());
         canonical.put("namespace", service.getNamespace());
         canonical.put("parameters", canonicalValue(objectMapper.valueToTree(parameters)));
-        canonical.put("selector", null);
+        canonical.put("selector", canonicalValue(selectorNode));
         canonical.put("serviceId", service.getId().toString());
         canonical.put("workloadKind", service.getWorkloadKind());
         canonical.put("workloadName", service.getWorkloadName());

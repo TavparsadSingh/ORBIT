@@ -10,6 +10,8 @@ import com.orbit.backend.repository.*;
 import com.orbit.backend.service.AiClientService;
 import com.orbit.backend.service.ClusterRuntime;
 import com.orbit.backend.service.PolicyEngine;
+import com.orbit.backend.service.ProjectAuthorizationService;
+import com.orbit.backend.service.ServiceHealthSnapshot;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -39,6 +41,7 @@ public class IncidentController {
     private final ClusterRuntime clusterRuntime;
     private final AiClientService aiClientService;
     private final PolicyEngine policyEngine;
+    private final ProjectAuthorizationService authorization;
     private final ObjectMapper objectMapper;
 
     public IncidentController(
@@ -52,6 +55,7 @@ public class IncidentController {
             ClusterRuntime clusterRuntime,
             AiClientService aiClientService,
             PolicyEngine policyEngine,
+            ProjectAuthorizationService authorization,
             ObjectMapper objectMapper) {
         this.incidentRepository = incidentRepository;
         this.serviceRepository = serviceRepository;
@@ -63,27 +67,26 @@ public class IncidentController {
         this.clusterRuntime = clusterRuntime;
         this.aiClientService = aiClientService;
         this.policyEngine = policyEngine;
+        this.authorization = authorization;
         this.objectMapper = objectMapper;
     }
 
     @GetMapping("/projects/{projectId}/incidents")
     public ResponseEntity<IncidentDto.IncidentListResponse> listIncidents(@PathVariable String projectId) {
         UUID pId = parseUuid(projectId);
+        authorization.requireRead(pId, ProjectAuthorizationService.currentUser());
         List<IncidentEntity> incidents = incidentRepository.findByProjectIdOrderByCreatedAtDesc(pId);
-        if (incidents.isEmpty()) {
-            incidents = incidentRepository.findAll();
-        }
 
         List<IncidentDto.IncidentSummary> summaries = incidents.stream().map(inc -> {
-            ServiceEntity svc = serviceRepository.findById(inc.getServiceId()).orElse(null);
-            String svcName = (svc != null) ? svc.getName() : "orders";
-            String namespace = (svc != null) ? svc.getNamespace() : "orbit-demo";
+            ServiceEntity svc = incidentService(inc);
+            String svcName = (svc != null) ? svc.getName() : "UNAVAILABLE";
+            String namespace = (svc != null) ? svc.getNamespace() : "UNKNOWN";
             return new IncidentDto.IncidentSummary(
                     inc.getIncidentNumber(),
                     inc.getServiceId().toString(),
                     svcName,
                     namespace,
-                    inc.getFailureType() != null ? inc.getFailureType() : "CrashLoopBackOff",
+                    inc.getFailureType() != null ? inc.getFailureType() : "UNKNOWN",
                     inc.getSource(),
                     inc.getStatus(),
                     DateTimeFormatter.ISO_INSTANT.format(inc.getCreatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant()),
@@ -97,24 +100,35 @@ public class IncidentController {
     @GetMapping("/incidents/{incidentId}")
     public ResponseEntity<IncidentDto.FullIncidentDto> getIncident(@PathVariable String incidentId) {
         IncidentEntity inc = findIncident(incidentId);
-        ServiceEntity svc = serviceRepository.findById(inc.getServiceId()).orElse(null);
-        String svcName = (svc != null) ? svc.getName() : "orders";
-        String namespace = (svc != null) ? svc.getNamespace() : "orbit-demo";
+        authorization.requireRead(inc.getProjectId(), ProjectAuthorizationService.currentUser());
+        ServiceEntity svc = incidentService(inc);
+        String svcName = (svc != null) ? svc.getName() : "UNAVAILABLE";
+        String namespace = (svc != null) ? svc.getNamespace() : "UNKNOWN";
 
         IncidentDto.FullIncidentDto dto = new IncidentDto.FullIncidentDto();
         dto.setId(inc.getIncidentNumber());
         dto.setServiceId(inc.getServiceId().toString());
         dto.setServiceName(svcName);
         dto.setNamespace(namespace);
-        dto.setFailureType(inc.getFailureType() != null ? inc.getFailureType() : "CrashLoopBackOff");
+        dto.setFailureType(inc.getFailureType() != null ? inc.getFailureType() : "UNKNOWN");
         dto.setSource(inc.getSource());
         dto.setStatus(inc.getStatus());
         dto.setCreatedAt(DateTimeFormatter.ISO_INSTANT.format(inc.getCreatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant()));
         dto.setOutcome(inc.getOutcome());
         dto.setDescription(inc.getDescription());
 
-        // Embedded Evidence
-        dto.setEvidence(clusterRuntime.gatherEvidenceBundle(inc.getServiceId().toString()));
+        // Embedded Evidence: absent service identity is reported as unavailable, never another project's data.
+        if (svc == null) {
+            dto.setEvidence(Map.of(
+                    "kubernetes", Map.of("pods", List.of()),
+                    "events", List.of(),
+                    "logs", List.of(),
+                    "metrics", Map.of("summary", List.of()),
+                    "deployment", Map.of(),
+                    "unavailableReason", "service_identity_unavailable"));
+        } else {
+            dto.setEvidence(clusterRuntime.gatherEvidenceBundle(inc.getServiceId().toString()));
+        }
 
         // Embedded Diagnosis
         diagnosisRepository.findByIncidentId(inc.getId()).ifPresent(d -> {
@@ -225,26 +239,52 @@ public class IncidentController {
 
     @PostMapping("/incidents")
     public ResponseEntity<IncidentDto.CreateIncidentResponse> createIncident(@RequestBody IncidentDto.CreateIncidentRequest req) {
-        if (req.getServiceId() == null) {
+        if (req == null || req.getServiceId() == null) {
             throw new ApiException("INVALID_REQUEST", "serviceId is required.", HttpStatus.BAD_REQUEST);
         }
 
         ServiceEntity svc = findService(req.getServiceId());
+        UUID projectId = svc.getProjectId();
+        if (req.getProjectId() != null && !projectId.toString().equals(req.getProjectId())) {
+            throw new ApiException("PROJECT_ACCESS_DENIED",
+                    "Service does not belong to the supplied project.", HttpStatus.FORBIDDEN);
+        }
+        authorization.requireOperational(projectId, ProjectAuthorizationService.currentUser());
+        ServiceHealthSnapshot snapshot = clusterRuntime.getHealthSnapshot(svc.getId().toString());
+        Instant observedAt = snapshot == null ? null : snapshot.observedAt();
+        if (snapshot == null || !"KUBERNETES".equals(snapshot.source()) || snapshot.stale() || observedAt == null
+                || observedAt.isBefore(Instant.now().minusSeconds(120))) {
+            throw new ApiException("LIVE_HEALTH_UNAVAILABLE",
+                    "A fresh Kubernetes health observation is required; no incident was created.",
+                    HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        if ("HEALTHY".equals(snapshot.status())) {
+            throw new ApiException("NO_ACTIVE_FAILURE",
+                    "The registered workload is currently healthy; no incident was created.",
+                    HttpStatus.CONFLICT);
+        }
+        if (!Set.of("UNHEALTHY", "DEGRADED").contains(snapshot.status())) {
+            throw new ApiException("LIVE_HEALTH_INCONCLUSIVE",
+                    "The current Kubernetes observation does not confirm a failure; no incident was created.",
+                    HttpStatus.CONFLICT);
+        }
+
         String incNum = "INC-" + String.format("%03d", (incidentRepository.count() + 1));
         UUID incId = UUID.randomUUID();
-
-        // Infer failure type from description
-        Map<String, Object> parsed = aiClientService.parseIntent(req.getDescription() != null ? req.getDescription() : svc.getName() + " unhealthy");
-        String failureType = (String) parsed.getOrDefault("failureType", "CrashLoopBackOff");
+        String failureType = "KUBERNETES_" + snapshot.status();
+        String observedReason = snapshot.reason() == null ? "no additional Kubernetes reason" : snapshot.reason();
+        String description = "Live Kubernetes observation for " + svc.getName() + " in namespace "
+                + svc.getNamespace() + " reported " + snapshot.status() + " at " + observedAt
+                + ": " + observedReason;
 
         IncidentEntity inc = new IncidentEntity(
                 incId,
                 incNum,
                 svc.getProjectId(),
                 svc.getId(),
-                req.getSource() != null ? req.getSource() : "OPERATOR",
+                "OPERATOR",
                 failureType,
-                req.getDescription() != null ? req.getDescription() : "Incident investigation for " + svc.getName(),
+                description,
                 "INVESTIGATING"
         );
         incidentRepository.save(inc);
@@ -256,7 +296,7 @@ public class IncidentController {
                 null,
                 "INCIDENT_CREATED",
                 "Incident Created: " + incNum,
-                "Opened investigation for service " + svc.getName()
+                "Opened from fresh Kubernetes health observation at " + observedAt + " (" + snapshot.status() + ")"
         );
         auditLogRepository.save(audit);
 
@@ -268,6 +308,11 @@ public class IncidentController {
             @PathVariable String incidentId,
             @RequestBody(required = false) Map<String, Object> req) {
         IncidentEntity inc = findIncident(incidentId);
+        authorization.requireRead(inc.getProjectId(), ProjectAuthorizationService.currentUser());
+        if (incidentService(inc) == null) {
+            throw new ApiException("SERVICE_IDENTITY_UNAVAILABLE",
+                    "The incident's service identity is unavailable.", HttpStatus.CONFLICT);
+        }
         Map<String, Object> bundle = clusterRuntime.gatherEvidenceBundle(inc.getServiceId().toString());
 
         AuditLogEntity audit = new AuditLogEntity(
@@ -287,8 +332,13 @@ public class IncidentController {
     @PostMapping("/incidents/{incidentId}/diagnosis")
     public ResponseEntity<IncidentDto.DiagnosisResponse> requestDiagnosis(@PathVariable String incidentId) {
         IncidentEntity inc = findIncident(incidentId);
-        ServiceEntity svc = serviceRepository.findById(inc.getServiceId()).orElse(null);
-        String svcName = (svc != null) ? svc.getName() : "orders";
+        authorization.requireOperational(inc.getProjectId(), ProjectAuthorizationService.currentUser());
+        ServiceEntity svc = incidentService(inc);
+        if (svc == null) {
+            throw new ApiException("SERVICE_IDENTITY_UNAVAILABLE",
+                    "The incident's service identity is unavailable.", HttpStatus.CONFLICT);
+        }
+        String svcName = svc.getName();
 
         Map<String, Object> evidence = clusterRuntime.gatherEvidenceBundle(inc.getServiceId().toString());
         Map<String, Object> incMap = Map.of(
@@ -376,6 +426,11 @@ public class IncidentController {
     @PostMapping("/incidents/{incidentId}/recommendation")
     public ResponseEntity<IncidentDto.RecommendationResponse> generateRecommendation(@PathVariable String incidentId) {
         IncidentEntity inc = findIncident(incidentId);
+        authorization.requireOperational(inc.getProjectId(), ProjectAuthorizationService.currentUser());
+        if (incidentService(inc) == null) {
+            throw new ApiException("SERVICE_IDENTITY_UNAVAILABLE",
+                    "The incident's service identity is unavailable.", HttpStatus.CONFLICT);
+        }
         DiagnosisEntity diag = diagnosisRepository.findByIncidentId(inc.getId()).orElse(null);
 
         // --- Step 1: Get AI's structured recommendation ---
@@ -390,17 +445,6 @@ public class IncidentController {
 
         // --- Step 4: Validate against Policy Engine ---
         PolicyEngine.PolicyResult policyResult = policyEngine.evaluatePolicy(actionType, params);
-
-        // If policy BLOCKED, override with the most conservative safe action
-        if ("BLOCKED".equals(policyResult.getResult())) {
-            // Fall back to SCALE with bounded replicas (policy-enforced) if AI tool was unsupported
-            if (!"SCALE".equals(actionType) && !"RESTART".equals(actionType)) {
-                actionType = "SCALE";
-                params = new LinkedHashMap<>();
-                params.put("replicas", 2); // safe default
-                policyResult = policyEngine.evaluatePolicy(actionType, params);
-            }
-        }
 
         // --- Step 5: Determine reason ---
         String reason = (String) aiRecommendation.getOrDefault("reason", "AI-recommended action after diagnosis and policy validation.");
@@ -499,64 +543,43 @@ public class IncidentController {
             log.warn("[IncidentController] AI service unavailable during recommendation extraction: {}", e.getMessage());
         }
 
-        // Final fallback: build a minimal recommendation from the diagnosis category
-        Map<String, Object> fallback = new LinkedHashMap<>();
-        if (diag != null) {
-            String cat = diag.getCategory().toUpperCase();
-            if (cat.contains("OOM") || cat.contains("HIGH_LATENCY")) {
-                fallback.put("tool", "SCALE");
-                fallback.put("parameters", Map.of("replicas", 3));
-                fallback.put("reason", "AI-recommended SCALE for OOM/high latency condition.");
-            } else if (cat.contains("IMAGE_PULL")) {
-                fallback.put("tool", "ROLLBACK");
-                fallback.put("parameters", Map.of("targetRevision", 1));
-                fallback.put("reason", "AI-recommended ROLLBACK for image pull backoff condition.");
-            } else {
-                fallback.put("tool", "ROLLBACK");
-                fallback.put("parameters", Map.of("targetRevision", 1));
-                fallback.put("reason", "AI-recommended ROLLBACK for generic failure condition.");
-            }
-        } else {
-            fallback.put("tool", "ROLLBACK");
-            fallback.put("parameters", Map.of("targetRevision", 1));
-            fallback.put("reason", "AI-recommended ROLLBACK as default remediation.");
-        }
-        return fallback;
+        throw new ApiException("AI_NO_SAFE_RECOMMENDATION",
+                "The AI provider did not return a valid evidence-backed action. No action or approval was created.",
+                HttpStatus.SERVICE_UNAVAILABLE);
     }
 
     /** Normalize the AI tool name to the allow-listed set. */
     private String normalizeToolName(Map<String, Object> aiRecommendation) {
         Object rawTool = aiRecommendation.get("tool");
-        if (rawTool == null) return "ROLLBACK";
+        if (!(rawTool instanceof String toolValue) || toolValue.isBlank()) {
+            throw invalidAiRecommendation();
+        }
 
-        String tool = rawTool.toString().trim().toUpperCase();
-
-        // Map lowercase underscore format to uppercase enum values
-        Map<String, String> toolMap = new LinkedHashMap<String, String>() {{
-            put("RESTART_SERVICE", "RESTART_SERVICE");
-            put("SCALE_SERVICE", "SCALE_SERVICE");
-            put("ROLLBACK_DEPLOYMENT", "ROLLBACK_DEPLOYMENT");
-            put("SCALE", "SCALE");
-            put("RESTART", "RESTART");
-            put("ROLLBACK", "ROLLBACK");
-        }};
+        String tool = toolValue.trim().toUpperCase(Locale.ROOT);
 
         // Normalize: strip _SERVICE, _DEPLOYMENT suffixes and compare
         String normalized = tool.replace("_SERVICE", "").replace("_DEPLOYMENT", "");
 
-        // Validate against PolicyEngine allow-list; if unknown, default to ROLLBACK
         if ("SCALE".equals(normalized) || "RESTART".equals(normalized) || "ROLLBACK".equals(normalized)) {
             return normalized;
         }
 
-        // If the tool is not in the allow-listed set, log and default to ROLLBACK
-        log.warn("[IncidentController] AI proposed unsupported tool '{}', defaulting to ROLLBACK after policy validation", tool);
-        return "ROLLBACK";
+        // Model output is untrusted input; never turn an unknown operation into a mutation.
+        log.warn("[IncidentController] AI proposed an unsupported action; recommendation rejected");
+        throw invalidAiRecommendation();
+    }
+
+    private ApiException invalidAiRecommendation() {
+        return new ApiException(
+                "AI_INVALID_RECOMMENDATION",
+                "The AI returned an unsupported action recommendation.",
+                HttpStatus.BAD_GATEWAY);
     }
 
     @GetMapping("/incidents/{incidentId}/audit")
     public ResponseEntity<IncidentDto.AuditResponse> getAudit(@PathVariable String incidentId) {
         IncidentEntity inc = findIncident(incidentId);
+        authorization.requireRead(inc.getProjectId(), ProjectAuthorizationService.currentUser());
         List<AuditLogEntity> logs = auditLogRepository.findByIncidentIdOrderByCreatedAtAsc(inc.getId());
 
         List<IncidentDto.AuditEventDto> events = logs.stream().map(l -> new IncidentDto.AuditEventDto(
@@ -567,6 +590,13 @@ public class IncidentController {
         )).collect(Collectors.toList());
 
         return ResponseEntity.ok(new IncidentDto.AuditResponse(events));
+    }
+
+    /** Returns only a service bound to the incident's own project; never another project's row. */
+    private ServiceEntity incidentService(IncidentEntity incident) {
+        return serviceRepository.findById(incident.getServiceId())
+                .filter(service -> incident.getProjectId().equals(service.getProjectId()))
+                .orElse(null);
     }
 
     private IncidentEntity findIncident(String identifier) {

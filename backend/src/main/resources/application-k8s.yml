@@ -1,0 +1,11 @@
+# application-k8s.yml — live Kubernetes target profile.
+#
+# The operator mounts kubeconfig files read-only into ORBIT_KUBECONFIG_DIR.
+# A credentialRef maps only to <ORBIT_KUBECONFIG_DIR>/<credentialRef>.yaml.
+# ORBIT_AUTH_PLUGIN_ALLOWLIST_JSON is a strict JSON array of canonical absolute
+# executable paths. It is empty by default: no exec-auth plugin is allowed.
+orbit:
+  cluster-target:
+    kubeconfig-dir: ${ORBIT_KUBECONFIG_DIR:}
+    auth-plugin-allowlist-json: ${ORBIT_AUTH_PLUGIN_ALLOWLIST_JSON:[]}
+    kubectl-timeout-seconds: ${ORBIT_KUBECTL_TIMEOUT_SECONDS:8}

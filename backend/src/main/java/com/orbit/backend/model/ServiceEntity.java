@@ -15,6 +15,9 @@ public class ServiceEntity {
     @Column(name = "project_id", nullable = false)
     private UUID projectId;
 
+    @Column(name = "cluster_target_id", nullable = false)
+    private UUID clusterTargetId;
+
     @Column(name = "name", nullable = false)
     private String name;
 
@@ -27,8 +30,11 @@ public class ServiceEntity {
     @Column(name = "workload_kind", nullable = false)
     private String workloadKind;
 
+    @Column(name = "selector_json", nullable = false, columnDefinition = "TEXT")
+    private String selectorJson;
+
     @Column(name = "status", nullable = false)
-    private String status = "HEALTHY";
+    private String status = "UNKNOWN";
 
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
@@ -38,13 +44,22 @@ public class ServiceEntity {
 
     public ServiceEntity() {}
 
-    public ServiceEntity(UUID id, UUID projectId, String name, String namespace, String workloadName, String workloadKind, String status) {
+    /** Legacy/test constructor; target identity must be supplied before persistence in Phase 1. */
+    public ServiceEntity(UUID id, UUID projectId, String name, String namespace,
+                         String workloadName, String workloadKind, String status) {
+        this(id, projectId, null, name, namespace, workloadName, workloadKind, "{}", status);
+    }
+
+    public ServiceEntity(UUID id, UUID projectId, UUID clusterTargetId, String name, String namespace,
+                         String workloadName, String workloadKind, String selectorJson, String status) {
         this.id = id;
         this.projectId = projectId;
+        this.clusterTargetId = clusterTargetId;
         this.name = name;
         this.namespace = namespace;
         this.workloadName = workloadName;
         this.workloadKind = workloadKind;
+        this.selectorJson = selectorJson == null ? "{}" : selectorJson;
         this.status = status;
         this.createdAt = LocalDateTime.now();
         this.updatedAt = LocalDateTime.now();
@@ -55,6 +70,9 @@ public class ServiceEntity {
 
     public UUID getProjectId() { return projectId; }
     public void setProjectId(UUID projectId) { this.projectId = projectId; }
+
+    public UUID getClusterTargetId() { return clusterTargetId; }
+    public void setClusterTargetId(UUID clusterTargetId) { this.clusterTargetId = clusterTargetId; }
 
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
@@ -67,6 +85,11 @@ public class ServiceEntity {
 
     public String getWorkloadKind() { return workloadKind; }
     public void setWorkloadKind(String workloadKind) { this.workloadKind = workloadKind; }
+
+    public String getSelectorJson() { return selectorJson; }
+    public void setSelectorJson(String selectorJson) {
+        this.selectorJson = selectorJson == null ? "{}" : selectorJson;
+    }
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }

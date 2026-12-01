@@ -10,7 +10,11 @@ import com.orbit.backend.model.UserEntity;
 import com.orbit.backend.repository.ActionRepository;
 import com.orbit.backend.repository.ApprovalRepository;
 import com.orbit.backend.repository.IncidentRepository;
+import com.orbit.backend.repository.ProjectMembershipRepository;
+import com.orbit.backend.repository.ProjectRepository;
 import com.orbit.backend.repository.UserRepository;
+import com.orbit.backend.service.DataInitializer;
+import com.orbit.backend.model.ProjectMembershipEntity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import jakarta.servlet.http.Cookie;
@@ -57,6 +61,12 @@ class AuthControllerTest {
     @Autowired
     private IncidentRepository incidentRepository;
 
+    @Autowired
+    private ProjectRepository projectRepository;
+
+    @Autowired
+    private ProjectMembershipRepository membershipRepository;
+
     @BeforeEach
     void setUp() {
         userRepository.findByUsername("test-operator").ifPresent(userRepository::delete);
@@ -98,7 +108,7 @@ class AuthControllerTest {
         IncidentEntity incident = new IncidentEntity(
                 UUID.randomUUID(),
                 "INC-TEST-VIEWER",
-                UUID.randomUUID(),
+                DataInitializer.DEFAULT_PROJECT_ID,
                 UUID.randomUUID(),
                 "OPERATOR",
                 "CrashLoopBackOff",
@@ -135,14 +145,14 @@ class AuthControllerTest {
                         .contentType("application/json")
                         .content("{\"comment\":\"viewer attempt\"}"))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error.code").value("ROLE_NOT_AUTHORIZED"));
+                .andExpect(jsonPath("$.error.code").value("PROJECT_ACCESS_DENIED"));
 
         mockMvc.perform(post("/api/v1/approvals/" + approvalRef + "/reject")
                         .cookie(session)
                         .contentType("application/json")
                         .content("{\"comment\":\"viewer attempt\"}"))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error.code").value("ROLE_NOT_AUTHORIZED"));
+                .andExpect(jsonPath("$.error.code").value("PROJECT_ACCESS_DENIED"));
 
         approvalRepository.delete(approval);
         actionRepository.delete(action);
@@ -159,7 +169,7 @@ class AuthControllerTest {
         IncidentEntity incident = new IncidentEntity(
                 UUID.randomUUID(),
                 "INC-TEST-UNAPPROVED",
-                UUID.randomUUID(),
+                DataInitializer.DEFAULT_PROJECT_ID,
                 UUID.randomUUID(),
                 "OPERATOR",
                 "CrashLoopBackOff",
@@ -167,6 +177,11 @@ class AuthControllerTest {
                 "PENDING_APPROVAL"
         );
         incidentRepository.save(incident);
+        if (membershipRepository.findByIdProjectIdAndIdUserId(
+                DataInitializer.DEFAULT_PROJECT_ID, operator.getId()).isEmpty()) {
+            membershipRepository.save(new ProjectMembershipEntity(
+                    DataInitializer.DEFAULT_PROJECT_ID, operator.getId(), "OPERATOR"));
+        }
 
         ActionEntity action = new ActionEntity(
                 UUID.randomUUID(),

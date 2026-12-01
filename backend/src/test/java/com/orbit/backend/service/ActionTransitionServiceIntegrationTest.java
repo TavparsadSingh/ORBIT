@@ -49,8 +49,9 @@ class ActionTransitionServiceIntegrationTest {
         UUID userId = UUID.randomUUID();
 
         projectRepository.save(new ProjectEntity(projectId, "transition-test-" + suffix, "test"));
-        service = serviceRepository.save(new ServiceEntity(serviceId, projectId, "orders-" + suffix,
-                "orbit-demo", "orders-service", "Deployment", "HEALTHY"));
+        service = serviceRepository.save(new ServiceEntity(serviceId, projectId, UUID.randomUUID(),
+                "orders-" + suffix, "orbit-demo", "orders-service", "Deployment",
+                "{\"app\":\"orders-service\"}", "UNKNOWN"));
         incident = incidentRepository.save(new IncidentEntity(incidentId, "INC-" + suffix,
                 projectId, serviceId, "OPERATOR", "CrashLoopBackOff", "test incident", "PENDING_APPROVAL"));
         diagnosisRepository.save(new DiagnosisEntity(diagnosisId, incidentId, "CRASH_LOOP",
@@ -75,6 +76,11 @@ class ActionTransitionServiceIntegrationTest {
         assertEquals("APPROVED", savedApproval.getDecision());
         assertEquals(ActionTransitionService.FINGERPRINT_VERSION, savedApproval.getFingerprintVersion());
         assertTrue(savedApproval.getApprovedFingerprint().contains("\"actionId\":\"" + action.getId() + "\""));
+        assertTrue(savedApproval.getApprovedFingerprint().contains(
+                "\"clusterTargetId\":\"" + service.getClusterTargetId() + "\""));
+        assertTrue(savedApproval.getApprovedFingerprint().contains(
+                "\"selector\":{\"app\":\"orders-service\"}"));
+        assertTrue(transitions.fingerprintMatches(savedApproval, action, service));
         assertEquals("APPROVED", savedAction.getStatus());
         assertEquals("APPROVED", savedIncident.getStatus());
         assertTrue(auditLogRepository.findByIncidentIdOrderByCreatedAtAsc(incident.getId()).stream()
@@ -119,6 +125,20 @@ class ActionTransitionServiceIntegrationTest {
         ServiceEntity changedService = serviceRepository.save(service);
 
         assertFalse(transitions.fingerprintMatches(savedApproval, action, changedService));
+    }
+
+    @Test
+    void changingClusterTargetOrSelectorInvalidatesApprovedFingerprint() {
+        transitions.decideApproval(approval.getId(), operator, true, "reviewed");
+        ApprovalEntity savedApproval = approvalRepository.findById(approval.getId()).orElseThrow();
+
+        UUID originalTargetId = service.getClusterTargetId();
+        service.setClusterTargetId(UUID.randomUUID());
+        assertFalse(transitions.fingerprintMatches(savedApproval, action, service));
+
+        service.setClusterTargetId(originalTargetId);
+        service.setSelectorJson("{\"app\":\"different-workload\"}");
+        assertFalse(transitions.fingerprintMatches(savedApproval, action, service));
     }
 
     @Test

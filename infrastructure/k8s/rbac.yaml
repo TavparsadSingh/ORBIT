@@ -1,16 +1,16 @@
 # rbac.yaml — Least-Privilege RBAC for ORBIT Controller
-# Aligned with Threat Model SEC-07: Controlled Tool Execution Boundary
+# Aligned with Threat Model SEC-07 and the Phase 1 target contract.
 #
-# DESIGN CONSTRAINTS & THREAT MODEL MITIGATIONS:
-# 1. Scope: Strictly namespace-scoped to 'orbit-demo' (no ClusterRole/ClusterRoleBinding).
-# 2. Permissions granted: ONLY read telemetry (pods, logs, events) and mutate deployments
-#    for the 3 allow-listed tools: restart_service, rollback_deployment, scale_service.
-# 3. Explicitly DENIED by design (omitted entirely):
-#    - NO secrets access (prevents credential exfiltration)
-#    - NO pods/exec or pods/attach (strictly forbids arbitrary shell execution)
-#    - NO node, namespace, or clusterrole manipulation
-#    - NO 'delete' verb on deployments or pods (prevents destructive removal)
-#    - NO arbitrary kubectl command authority
+# DESIGN CONSTRAINTS:
+# 1. Strictly namespace-scoped. Create one Role/RoleBinding pair per namespace
+#    listed in a ClusterTarget's allowedNamespaces. No ClusterRole is defined.
+# 2. Read: Deployment, Pod, Pod log, and Event reads only.
+# 3. Mutate: Deployment patch/update only, for the three allow-listed tools.
+# 4. Explicitly DENIED by omission: Secrets, pods/exec, pods/attach, delete,
+#    namespace discovery, pod creation, ReplicaSet mutation, arbitrary resources.
+# 5. Kubernetes RBAC cannot bound patch payload fields; ORBIT's operation
+#    allowlist, exact target namespace, and strict patch builders provide that
+#    bound. Do not widen this Role to compensate.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -30,32 +30,27 @@ metadata:
     orbit.io/managed-by: orbit
     orbit.io/component: control-plane
 rules:
-  # Telemetry collection: read-only access to pods, logs, events, and services
+  # Read-only telemetry required by the three controlled operations.
   - apiGroups: [""]
     resources:
       - pods
       - pods/log
       - events
-      - services
     verbs:
       - get
       - list
       - watch
 
-  # Controlled mutations: read & patch deployments and replicasets
-  # Used strictly by:
-  # - restart_service: patch spec.template.metadata.annotations with kubectl.kubernetes.io/restartedAt
-  # - rollback_deployment: patch spec.template with previous replicaSet podTemplateSpec
-  # - scale_service: patch spec.replicas (enforced within bounds 1..5 by PolicyEngine)
+  # Only Deployment reads and the patch/update needed by restart, rollback, scale.
   - apiGroups: ["apps"]
     resources:
       - deployments
-      - replicasets
     verbs:
       - get
       - list
       - watch
       - patch
+      - update
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -65,6 +60,7 @@ metadata:
   namespace: orbit-demo
   labels:
     orbit.io/managed-by: orbit
+    orbit.io/component: control-plane
 subjects:
   - kind: ServiceAccount
     name: orbit-controller-sa

@@ -9,8 +9,10 @@ import com.orbit.backend.dto.IncidentDto;
 import com.orbit.backend.model.*;
 import com.orbit.backend.repository.*;
 import com.orbit.backend.service.ClusterRuntime;
+import com.orbit.backend.service.ClusterTargetService;
 import com.orbit.backend.service.ActionTransitionService;
 import com.orbit.backend.service.PolicyEngine;
+import com.orbit.backend.service.ProjectAuthorizationService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,10 +32,13 @@ public class ActionController {
     private final ApprovalRepository approvalRepository;
     private final IncidentRepository incidentRepository;
     private final ServiceRepository serviceRepository;
+    private final ClusterTargetRepository targetRepository;
     private final AuditLogRepository auditLogRepository;
     private final ClusterRuntime clusterRuntime;
     private final PolicyEngine policyEngine;
     private final ActionTransitionService actionTransitionService;
+    private final ClusterTargetService targetService;
+    private final ProjectAuthorizationService authorization;
     private final ObjectMapper objectMapper;
 
     public ActionController(
@@ -41,27 +46,35 @@ public class ActionController {
             ApprovalRepository approvalRepository,
             IncidentRepository incidentRepository,
             ServiceRepository serviceRepository,
+            ClusterTargetRepository targetRepository,
             AuditLogRepository auditLogRepository,
             ClusterRuntime clusterRuntime,
             PolicyEngine policyEngine,
             ActionTransitionService actionTransitionService,
+            ClusterTargetService targetService,
+            ProjectAuthorizationService authorization,
             ObjectMapper objectMapper) {
         this.actionRepository = actionRepository;
         this.approvalRepository = approvalRepository;
         this.incidentRepository = incidentRepository;
         this.serviceRepository = serviceRepository;
+        this.targetRepository = targetRepository;
         this.auditLogRepository = auditLogRepository;
         this.clusterRuntime = clusterRuntime;
         this.policyEngine = policyEngine;
         this.actionTransitionService = actionTransitionService;
+        this.targetService = targetService;
+        this.authorization = authorization;
         this.objectMapper = objectMapper;
     }
 
     @GetMapping("/{actionId}")
     public ResponseEntity<IncidentDto.ActionResource> getAction(@PathVariable String actionId) {
         ActionEntity a = findAction(actionId);
-        IncidentEntity inc = incidentRepository.findById(a.getIncidentId()).orElse(null);
-        String incNum = (inc != null) ? inc.getIncidentNumber() : "INC-001";
+        IncidentEntity inc = incidentRepository.findById(a.getIncidentId())
+                .orElseThrow(() -> new ApiException("NOT_FOUND", "Incident not found.", HttpStatus.NOT_FOUND));
+        authorization.requireRead(inc.getProjectId(), ProjectAuthorizationService.currentUser());
+        String incNum = inc.getIncidentNumber();
 
         IncidentDto.PolicyEvaluation policy = new IncidentDto.PolicyEvaluation(
                 a.getPolicyStatus(),
@@ -90,10 +103,12 @@ public class ActionController {
     @PostMapping("/{actionId}/execute")
     public ResponseEntity<IncidentDto.ActionResource> executeAction(
             @PathVariable String actionId, HttpServletRequest request) {
-        requireOperationalRole((UserEntity) request.getAttribute(AuthInterceptor.CURRENT_USER_ATTR), "execute");
         UserEntity user = (UserEntity) request.getAttribute(AuthInterceptor.CURRENT_USER_ATTR);
+        requireAuthenticated(user);
         ActionEntity a = findAction(actionId);
-        IncidentEntity inc = incidentRepository.findById(a.getIncidentId()).orElse(null);
+        IncidentEntity inc = incidentRepository.findById(a.getIncidentId())
+                .orElseThrow(() -> new ApiException("NOT_FOUND", "Incident not found.", HttpStatus.NOT_FOUND));
+        authorization.requireOperational(inc.getProjectId(), user);
 
         ApprovalEntity approval = approvalRepository.findByActionId(a.getId()).orElseThrow(() ->
                 new ApiException("APPROVAL_REQUIRED", "No approval is bound to this action.", HttpStatus.FORBIDDEN));
@@ -116,6 +131,23 @@ public class ActionController {
         }
 
         ServiceEntity service = serviceRepository.findById(a.getTargetServiceId()).orElse(null);
+        if (service == null || service.getClusterTargetId() == null) {
+            actionTransitionService.markStale(approval, a, "service_identity_unavailable").throwIfFailed();
+        }
+        ClusterTargetEntity target = targetRepository.findById(service.getClusterTargetId()).orElse(null);
+        if (target == null || !target.isEnabled()) {
+            actionTransitionService.markStale(approval, a, "target_unavailable").throwIfFailed();
+        }
+        ClusterRuntime.WorkloadRegistration registration;
+        try {
+            registration = targetService.registrationFor(service, target);
+        } catch (RuntimeException invalidTarget) {
+            actionTransitionService.markStale(approval, a, "target_identity_invalid").throwIfFailed();
+            throw new ApiException("APPROVAL_STALE", "Target identity is invalid.", HttpStatus.CONFLICT);
+        }
+        if (!clusterRuntime.confirmWorkloadIdentity(registration)) {
+            actionTransitionService.markStale(approval, a, "workload_identity_mismatch").throwIfFailed();
+        }
         if (!actionTransitionService.fingerprintMatches(approval, a, service)) {
             actionTransitionService.markStale(approval, a, "approval_fingerprint_mismatch").throwIfFailed();
         }
@@ -215,14 +247,10 @@ public class ActionController {
                 "Action type or parameters do not match the exact allow-listed schema.", HttpStatus.BAD_REQUEST);
     }
 
-    private void requireOperationalRole(UserEntity user, String operation) {
+    private void requireAuthenticated(UserEntity user) {
         if (user == null) {
-            throw new ApiException("UNAUTHORIZED", "Authentication required to " + operation + " an action.", HttpStatus.UNAUTHORIZED);
-        }
-        String role = user.getRole() == null ? "" : user.getRole().trim().toUpperCase(Locale.ROOT);
-        if (!Set.of("OPERATOR", "ADMIN", "ADMINISTRATOR").contains(role)) {
-            throw new ApiException("ROLE_NOT_AUTHORIZED", "Only OPERATOR or ADMIN roles may " + operation + " actions.",
-                    HttpStatus.FORBIDDEN);
+            throw new ApiException("UNAUTHORIZED", "Authentication required for this action.",
+                    HttpStatus.UNAUTHORIZED);
         }
     }
 
@@ -234,9 +262,12 @@ public class ActionController {
             @PathVariable String actionId,
             @RequestBody(required = false) Map<String, Object> body,
             HttpServletRequest request) {
-        requireOperationalRole((UserEntity) request.getAttribute(AuthInterceptor.CURRENT_USER_ATTR), "verify");
+        UserEntity user = (UserEntity) request.getAttribute(AuthInterceptor.CURRENT_USER_ATTR);
+        requireAuthenticated(user);
         ActionEntity a = findAction(actionId);
-        IncidentEntity inc = incidentRepository.findById(a.getIncidentId()).orElse(null);
+        IncidentEntity inc = incidentRepository.findById(a.getIncidentId())
+                .orElseThrow(() -> new ApiException("NOT_FOUND", "Incident not found.", HttpStatus.NOT_FOUND));
+        authorization.requireOperational(inc.getProjectId(), user);
 
         // SEC-05/SEC-10: Enforce EXECUTED precondition on verification.
         // Reject non-EXECUTED actions with 409 so unapproved/unexecuted actions cannot mark incident RESOLVED.

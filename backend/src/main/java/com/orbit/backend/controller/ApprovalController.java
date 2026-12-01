@@ -6,6 +6,7 @@ import com.orbit.backend.dto.IncidentDto;
 import com.orbit.backend.model.*;
 import com.orbit.backend.repository.*;
 import com.orbit.backend.service.ActionTransitionService;
+import com.orbit.backend.service.ProjectAuthorizationService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -23,37 +24,46 @@ public class ApprovalController {
     private final ActionRepository actionRepository;
     private final IncidentRepository incidentRepository;
     private final ActionTransitionService actionTransitionService;
+    private final ProjectAuthorizationService authorization;
 
     public ApprovalController(
             ApprovalRepository approvalRepository,
             ActionRepository actionRepository,
             IncidentRepository incidentRepository,
-            ActionTransitionService actionTransitionService) {
+            ActionTransitionService actionTransitionService,
+            ProjectAuthorizationService authorization) {
         this.approvalRepository = approvalRepository;
         this.actionRepository = actionRepository;
         this.incidentRepository = incidentRepository;
         this.actionTransitionService = actionTransitionService;
+        this.authorization = authorization;
     }
 
     @GetMapping("/pending")
     public ResponseEntity<IncidentDto.PendingApprovalsResponse> getPendingApprovals() {
+        UserEntity user = ProjectAuthorizationService.currentUser();
+        authorization.requireAuthenticated(user);
         List<ApprovalEntity> list = approvalRepository.findByDecision("PENDING");
         List<IncidentDto.ApprovalDto> dtos = list.stream().map(a -> {
-            ActionEntity act = actionRepository.findById(a.getActionId()).orElse(null);
-            IncidentEntity inc = (act != null) ? incidentRepository.findById(act.getIncidentId()).orElse(null) : null;
-            String incNum = (inc != null) ? inc.getIncidentNumber() : "INC-001";
-
+            ActionEntity action = actionRepository.findById(a.getActionId()).orElse(null);
+            IncidentEntity incident = (action != null)
+                    ? incidentRepository.findById(action.getIncidentId()).orElse(null) : null;
+            if (action == null || incident == null
+                    || !authorization.canRead(incident.getProjectId(), user)) {
+                return null;
+            }
             return new IncidentDto.ApprovalDto(
                     "app-" + a.getId(),
                     "action-" + a.getActionId(),
-                    incNum,
+                    incident.getIncidentNumber(),
                     a.getDecision(),
-                    DateTimeFormatter.ISO_INSTANT.format(a.getRequestedAt().atZone(java.time.ZoneId.systemDefault()).toInstant()),
+                    DateTimeFormatter.ISO_INSTANT.format(a.getRequestedAt()
+                            .atZone(java.time.ZoneId.systemDefault()).toInstant()),
                     a.getComment(),
                     null,
                     null
             );
-        }).collect(Collectors.toList());
+        }).filter(Objects::nonNull).collect(Collectors.toList());
 
         return ResponseEntity.ok(new IncidentDto.PendingApprovalsResponse(dtos));
     }
@@ -64,10 +74,11 @@ public class ApprovalController {
             @RequestBody(required = false) Map<String, String> body,
             HttpServletRequest request) {
         UserEntity user = (UserEntity) request.getAttribute(AuthInterceptor.CURRENT_USER_ATTR);
-        requireDecisionRole(user);
+        UUID id = parseApprovalId(approvalId);
+        authorizeDecision(id, user);
         String comment = (body != null && body.containsKey("comment")) ? body.get("comment") : "Approved by operator.";
         ActionTransitionService.TransitionOutcome outcome = actionTransitionService.decideApproval(
-                parseApprovalId(approvalId), user, true, comment);
+                id, user, true, comment);
         outcome.throwIfFailed();
         return ResponseEntity.ok(toDto(outcome, user));
     }
@@ -78,30 +89,24 @@ public class ApprovalController {
             @RequestBody(required = false) Map<String, String> body,
             HttpServletRequest request) {
         UserEntity user = (UserEntity) request.getAttribute(AuthInterceptor.CURRENT_USER_ATTR);
-        requireDecisionRole(user);
+        UUID id = parseApprovalId(approvalId);
+        authorizeDecision(id, user);
         String comment = (body != null && body.containsKey("comment")) ? body.get("comment") : "Rejected by operator.";
         ActionTransitionService.TransitionOutcome outcome = actionTransitionService.decideApproval(
-                parseApprovalId(approvalId), user, false, comment);
+                id, user, false, comment);
         outcome.throwIfFailed();
         return ResponseEntity.ok(toDto(outcome, user));
     }
 
-    /**
-     * SEC-01/SEC-02: approval decisions require an authorised human role.
-     * VIEWER (or a missing role) must never be able to authorise a mutation.
-     */
-    private void requireDecisionRole(UserEntity user) {
-        if (user == null) {
-            throw new ApiException("UNAUTHORIZED", "Authentication required to decide an approval.", HttpStatus.UNAUTHORIZED);
-        }
-        String role = user.getRole() != null ? user.getRole().trim().toUpperCase() : "";
-        if (!role.equals("OPERATOR") && !role.equals("ADMIN") && !role.equals("ADMINISTRATOR")) {
-            throw new ApiException(
-                    "ROLE_NOT_AUTHORIZED",
-                    "Only OPERATOR or ADMIN roles may approve or reject actions.",
-                    HttpStatus.FORBIDDEN
-            );
-        }
+    private void authorizeDecision(UUID approvalId, UserEntity user) {
+        authorization.requireAuthenticated(user);
+        ApprovalEntity approval = approvalRepository.findById(approvalId)
+                .orElseThrow(() -> new ApiException("NOT_FOUND", "Approval not found.", HttpStatus.NOT_FOUND));
+        ActionEntity action = actionRepository.findById(approval.getActionId())
+                .orElseThrow(() -> new ApiException("NOT_FOUND", "Action not found.", HttpStatus.NOT_FOUND));
+        IncidentEntity incident = incidentRepository.findById(action.getIncidentId())
+                .orElseThrow(() -> new ApiException("NOT_FOUND", "Incident not found.", HttpStatus.NOT_FOUND));
+        authorization.requireOperational(incident.getProjectId(), user);
     }
 
     private UUID parseApprovalId(String identifier) {
@@ -120,8 +125,10 @@ public class ApprovalController {
         return new IncidentDto.ApprovalDto(
                 "app-" + approval.getId(), "action-" + action.getId(), incident.getIncidentNumber(),
                 approval.getDecision(),
-                DateTimeFormatter.ISO_INSTANT.format(approval.getRequestedAt().atZone(java.time.ZoneId.systemDefault()).toInstant()),
+                DateTimeFormatter.ISO_INSTANT.format(approval.getRequestedAt()
+                        .atZone(java.time.ZoneId.systemDefault()).toInstant()),
                 approval.getComment(), user.getUsername(),
-                DateTimeFormatter.ISO_INSTANT.format(approval.getDecidedAt().atZone(java.time.ZoneId.systemDefault()).toInstant()));
+                DateTimeFormatter.ISO_INSTANT.format(approval.getDecidedAt()
+                        .atZone(java.time.ZoneId.systemDefault()).toInstant()));
     }
 }

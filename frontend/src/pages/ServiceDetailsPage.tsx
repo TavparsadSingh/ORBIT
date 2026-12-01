@@ -114,12 +114,12 @@ export default function ServiceDetailsPage() {
             </dd>
             <dt>Image</dt>
             <dd>
-              <code>{service.deployment.image}</code>
+              <code>{service.deployment?.image ?? 'Unavailable'}</code>
             </dd>
             <dt>Revision</dt>
             <dd>
-              {service.deployment.revision}
-              {service.deployment.previousRevision !== null && (
+              {service.deployment?.revision ?? '—'}
+              {service.deployment && service.deployment.previousRevision !== null && (
                 <span className="muted"> (previous: {service.deployment.previousRevision})</span>
               )}
             </dd>
@@ -127,16 +127,18 @@ export default function ServiceDetailsPage() {
           <dl className="kv">
             <dt>Replicas</dt>
             <dd>
-              {service.deployment.availableReplicas}/{service.deployment.replicas} available
+              {service.deployment
+                ? `${service.deployment.availableReplicas}/${service.deployment.replicas} available`
+                : 'Unavailable'}
             </dd>
             <dt>Ready replicas</dt>
-            <dd>{service.health.readyReplicas}</dd>
+            <dd>{service.health?.readyReplicas ?? '—'}</dd>
             <dt>Restarts (last hour)</dt>
-            <dd>{service.health.restartsLastHour}</dd>
+            <dd>{service.health?.restartsLastHour ?? '—'}</dd>
             <dt>Last scanned</dt>
-            <dd>{formatDateTime(service.health.lastScannedAt)}</dd>
+            <dd>{service.health ? formatDateTime(service.health.lastScannedAt) : 'Unavailable'}</dd>
             <dt>Deployment updated</dt>
-            <dd>{formatDateTime(service.deployment.updatedAt)}</dd>
+            <dd>{service.deployment?.updatedAt ? formatDateTime(service.deployment.updatedAt) : 'Unavailable'}</dd>
           </dl>
         </div>
 
@@ -156,7 +158,7 @@ export default function ServiceDetailsPage() {
           <div className="util-restarts">
             <span className="util-label">Pod restarts</span>
             <span className={`restart-count ${(service.restartCount ?? 0) > 0 ? 'restart-count-warn' : ''}`}>
-              {service.restartCount ?? service.health.restartsLastHour}
+              {service.restartCount ?? service.health?.restartsLastHour ?? 0}
             </span>
           </div>
         </div>

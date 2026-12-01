@@ -1,8 +1,7 @@
-"""Ollama LLM Integration for ORBIT Diagnostic Service.
+"""Configured-provider integration for ORBIT Diagnostic Service.
 
-Connects to local Ollama instance (qwen2.5-coder:7b) via langchain-ollama,
-using structured JSON Schema output to guarantee schema compliance.
-Includes resilient fallback when Ollama is unreachable or times out.
+Connects to the configured Ollama or OpenAI-compatible provider, using
+structured JSON output and failing closed when inference is unavailable.
 """
 
 import json
@@ -13,11 +12,14 @@ import httpx
 from pydantic import BaseModel, Field, field_validator
 
 from app.config import (
+    AI_DEFAULT_PROVIDER,
     OLLAMA_BASE_URL,
     OLLAMA_MODEL,
+    OLLAMA_NUM_CTX,
     OLLAMA_ENABLED,
     OLLAMA_TIMEOUT_SECONDS,
 )
+from app.providers import ProviderUnavailable, invoke_chat
 
 logger = logging.getLogger("orbit.ai.llm")
 
@@ -49,17 +51,18 @@ class LLMIntentExtraction(BaseModel):
         ...,
         description="Concise justification of the parsed operational intent.",
     )
+    modelUsed: Optional[str] = None
 
     @field_validator("confidence", mode="before")
     @classmethod
     def normalize_confidence(cls, v: Any) -> float:
         try:
             val = float(v)
-            if val > 1.0 and val <= 100.0:
-                return round(val / 100.0, 2)
-            return round(min(1.0, max(0.0, val)), 2)
-        except Exception:
-            return 0.88
+            if not 0.0 <= val <= 1.0:
+                raise ValueError("confidence must be between zero and one")
+            return round(val, 2)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("confidence must be between zero and one") from exc
 
 
 class LLMDiagnosisDetail(BaseModel):
@@ -89,11 +92,11 @@ class LLMDiagnosisDetail(BaseModel):
     def normalize_confidence(cls, v: Any) -> float:
         try:
             val = float(v)
-            if val > 1.0 and val <= 100.0:
-                return round(val / 100.0, 2)
-            return round(min(1.0, max(0.0, val)), 2)
-        except Exception:
-            return 0.85
+            if not 0.0 <= val <= 1.0:
+                raise ValueError("confidence must be between zero and one")
+            return round(val, 2)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("confidence must be between zero and one") from exc
 
 
 class LLMRecommendation(BaseModel):
@@ -114,6 +117,7 @@ class LLMRecommendation(BaseModel):
 class LLMDiagnosticOutput(BaseModel):
     diagnosis: LLMDiagnosisDetail
     recommendation: LLMRecommendation
+    modelUsed: Optional[str] = None
 
 
 # --- Health & Reachability Prober ---
@@ -153,7 +157,7 @@ def get_ollama_llm(timeout: Optional[float] = None):
         model=OLLAMA_MODEL,
         base_url=OLLAMA_BASE_URL,
         temperature=0.0,
-        num_ctx=4096,
+        num_ctx=OLLAMA_NUM_CTX,
         client_kwargs={"timeout": timeout_val},
     )
 
@@ -166,55 +170,34 @@ CRITICAL SAFETY & CONTRACT DIRECTIVES:
 2. actionType MUST be strictly one of: 'RESTART', 'ROLLBACK', or 'SCALE'.
 3. targetService is the affected microservice name (e.g. 'orders', 'payments', 'inventory', 'api-gateway').
 4. failureType indicates the suspected incident condition (e.g. 'CrashLoopBackOff', 'OOMKilled', 'ImagePullBackOff', 'HighLatency', 'TransientError').
-5. parameters MUST contain:
-   - 'serviceId': 'svc-<targetService>'
-   - If actionType is SCALE, 'replicas': integer between 1 and 5 (default 3 if unspecified).
-   - If actionType is ROLLBACK, 'targetRevision': integer (default 1 if unspecified).
+5. parameters must include values explicitly supported by the request. Do not invent a service ID,
+   replica count, or rollback revision. If a required value is missing, return no valid result.
 6. confidence is a float between 0.0 and 1.0 (e.g. 0.90).
 """
 
 def run_llm_intent(query: str) -> Optional[LLMIntentExtraction]:
-    """Attempt natural language intent parsing via Ollama qwen2.5-coder:7b."""
-    if not OLLAMA_ENABLED:
-        return None
-
+    """Parse intent using the configured provider; never synthesize defaults."""
     try:
-        reachable, _ = check_ollama_status(timeout_seconds=1.5)
-        if not reachable:
+        raw, model = invoke_chat(AI_DEFAULT_PROVIDER, [
+            {"role": "system", "content": INTENT_SYSTEM_PROMPT},
+            {"role": "user", "content": f"Parse operational request: {query}"},
+        ], json_output=True)
+        result = LLMIntentExtraction.model_validate_json(raw)
+        result.targetService = result.targetService.lower().replace("service", "").strip()
+        if not result.targetService:
             return None
-
-        llm = get_ollama_llm()
-        structured_llm = llm.with_structured_output(LLMIntentExtraction, method="json_schema")
-        result: LLMIntentExtraction = structured_llm.invoke([
-            ("system", INTENT_SYSTEM_PROMPT),
-            ("user", f"Parse operational request: {query}"),
-        ])
-
-        # Ensure parameters has serviceId and bounded values
-        svc = result.targetService.lower().replace("service", "").strip() or "orders"
-        result.targetService = svc
-        if "serviceId" not in result.parameters:
-            result.parameters["serviceId"] = f"svc-{svc}"
-
         if result.actionType == "SCALE":
-            reps = result.parameters.get("replicas", 3)
-            # Bound replicas between 1 and 5
-            try:
-                reps = max(1, min(5, int(reps)))
-            except (ValueError, TypeError):
-                reps = 3
-            result.parameters["replicas"] = reps
+            reps = result.parameters.get("replicas")
+            if not isinstance(reps, int) or isinstance(reps, bool) or not 1 <= reps <= 5:
+                return None
         elif result.actionType == "ROLLBACK":
-            rev = result.parameters.get("targetRevision", 1)
-            try:
-                rev = max(1, int(rev))
-            except (ValueError, TypeError):
-                rev = 1
-            result.parameters["targetRevision"] = rev
-
+            rev = result.parameters.get("targetRevision")
+            if not isinstance(rev, int) or isinstance(rev, bool) or rev < 1:
+                return None
+        result.modelUsed = f"{AI_DEFAULT_PROVIDER}/{model}"
         return result
     except Exception as e:
-        logger.warning(f"Ollama intent extraction failed ({e}), falling back to rule engine.")
+        logger.warning("Configured AI provider failed intent parsing (%s)", type(e).__name__)
         return None
 
 
@@ -244,69 +227,66 @@ def run_llm_diagnosis(
     evidence: Dict[str, Any],
     anomalies: List[Dict[str, Any]],
 ) -> Optional[LLMDiagnosticOutput]:
-    """Execute Ollama qwen2.5-coder:7b diagnosis and remediation planning with structured output."""
-    if not OLLAMA_ENABLED:
-        return None
-
+    """Execute configured-provider diagnosis; reject unsupported claims and invented parameters."""
     try:
-        reachable, _ = check_ollama_status(timeout_seconds=2.0)
-        if not reachable:
-            return None
-
-        llm = get_ollama_llm()
-        structured_llm = llm.with_structured_output(LLMDiagnosticOutput, method="json_schema")
-
         # Compile concise context payload for LLM
         telemetry_summary = {
             "incident": incident,
             "detectedAnomalies": anomalies,
             "evidence": {
-                "kubernetesPods": evidence.get("kubernetes", {}).get("pods", []),
+                "kubernetes": evidence.get("kubernetes", {}),
                 "events": evidence.get("events", [])[:5],
                 "logs": evidence.get("logs", [])[:8],
-                "metricsSummary": evidence.get("metrics", {}).get("summary", []),
+                "metrics": evidence.get("metrics", {}),
                 "deployment": evidence.get("deployment", {}),
+                "rolloutHistory": evidence.get("rolloutHistory", []),
             },
         }
-
-        user_content = (
-            f"Analyze the following Kubernetes incident telemetry and synthesize an evidence-grounded diagnosis "
-            f"and allow-listed remediation recommendation:\n\n"
-            f"```json\n{json.dumps(telemetry_summary, indent=2)}\n```"
-        )
-
-        result: LLMDiagnosticOutput = structured_llm.invoke([
-            ("system", DIAGNOSIS_SYSTEM_PROMPT),
-            ("user", user_content),
-        ])
+        raw, model = invoke_chat(AI_DEFAULT_PROVIDER, [
+            {"role": "system", "content": DIAGNOSIS_SYSTEM_PROMPT},
+            {"role": "user", "content": json.dumps(telemetry_summary, ensure_ascii=True)},
+        ], json_output=True)
+        result = LLMDiagnosticOutput.model_validate_json(raw)
 
         # Validate allow-listed tool
         if result.recommendation.tool not in ["restart_service", "rollback_deployment", "scale_service"]:
-            logger.warning(f"Ollama returned non-allow-listed tool '{result.recommendation.tool}'. Forcing fallback.")
             return None
 
-        # Sanitize parameters
-        service_id = incident.get("serviceId") or incident.get("service") or "svc-orders"
-        if not str(service_id).startswith("svc-"):
-            service_id = f"svc-{service_id}"
+        service_id = incident.get("serviceId")
+        if not isinstance(service_id, str) or not service_id:
+            return None
         result.recommendation.parameters["serviceId"] = service_id
 
         if result.recommendation.tool == "scale_service":
-            reps = result.recommendation.parameters.get("replicas", 3)
-            try:
-                reps = max(1, min(5, int(reps)))
-            except (ValueError, TypeError):
-                reps = 3
-            result.recommendation.parameters["replicas"] = reps
+            reps = result.recommendation.parameters.get("replicas")
+            if not isinstance(reps, int) or isinstance(reps, bool) or not 1 <= reps <= 5:
+                return None
         elif result.recommendation.tool == "rollback_deployment":
-            prev_rev = evidence.get("deployment", {}).get("previousRevision", 1)
-            result.recommendation.parameters["targetRevision"] = int(result.recommendation.parameters.get("targetRevision", prev_rev))
+            revision = result.recommendation.parameters.get("targetRevision")
+            history = evidence.get("rolloutHistory", [])
+            valid_revisions = {
+                entry.get("revision") for entry in history
+                if isinstance(entry, dict) and isinstance(entry.get("revision"), int)
+            }
+            if not isinstance(revision, int) or isinstance(revision, bool) or revision not in valid_revisions:
+                return None
 
-        # Ensure evidence references are populated
-        if not result.diagnosis.evidenceReferences:
-            result.diagnosis.evidenceReferences = [a.get("ref", "kubernetes.pods[0]") for a in anomalies[:3]] or ["kubernetes.pods[0]"]
+        valid_refs = set()
+        for key in ("events", "logs", "rolloutHistory"):
+            rows = evidence.get(key, [])
+            if isinstance(rows, list):
+                valid_refs.update(f"{key}[{index}]" for index in range(len(rows)))
+        for key, rows in evidence.get("kubernetes", {}).items():
+            if isinstance(rows, list):
+                valid_refs.update(f"kubernetes.{key}[{index}]" for index in range(len(rows)))
+        metric_rows = evidence.get("metrics", {}).get("summary", [])
+        if isinstance(metric_rows, list):
+            valid_refs.update(f"metrics.summary[{index}]" for index in range(len(metric_rows)))
+        if not result.diagnosis.evidenceReferences or not set(result.diagnosis.evidenceReferences).issubset(valid_refs):
+            return None
 
+        result.modelUsed = f"{AI_DEFAULT_PROVIDER}/{model}"
         return result
     except Exception as e:
-        logger.warning(f"Ollama diagnosis execution failed ({e}), falling back to deterministic rule engine.")
+        logger.warning("Configured AI provider failed diagnosis (%s)", type(e).__name__)
         return None

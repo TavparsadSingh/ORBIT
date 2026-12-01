@@ -52,6 +52,12 @@ public class ClusterRuntimeService implements ClusterRuntime {
     public static class ClusterWorkload {
         private String serviceId;
         private String serviceName;
+        private String clusterTargetId;
+        private String contextName;
+        private String credentialRef;
+        private Set<String> allowedNamespaces = new java.util.LinkedHashSet<>();
+        private String workloadKind = "Deployment";
+        private Map<String, String> selector = new LinkedHashMap<>();
         private String namespace;
         private String workloadName;
         private String image;
@@ -97,6 +103,8 @@ public class ClusterRuntimeService implements ClusterRuntime {
             this.deploymentRevision = 1;
             this.status = "HEALTHY";
             this.activeFault = "NONE";
+            this.selector = new LinkedHashMap<>();
+            this.selector.put("app", this.workloadName);
 
             k8sEvents.add(new K8sEventRecord("Normal", "Scheduled", "Successfully assigned " + namespace + "/" + podName + " to node-worker-1"));
             k8sEvents.add(new K8sEventRecord("Normal", "Pulled", "Container image '" + image + "' already present on machine"));
@@ -108,8 +116,29 @@ public class ClusterRuntimeService implements ClusterRuntime {
             containerLogs.add(new LogRecord("INFO", "Service ready to receive HTTP traffic"));
         }
 
+        public ClusterWorkload(ClusterRuntime.WorkloadRegistration registration) {
+            this(registration.serviceId(), registration.serviceName(), registration.workloadName(),
+                    registration.namespace(), registration.image(),
+                    Math.max(1, registration.desiredReplicas()));
+            this.clusterTargetId = registration.clusterTargetId();
+            this.contextName = registration.contextName();
+            this.credentialRef = registration.credentialRef();
+            this.allowedNamespaces = new java.util.LinkedHashSet<>(registration.allowedNamespaces());
+            this.workloadKind = registration.workloadKind();
+            this.selector = new LinkedHashMap<>(registration.selector());
+        }
+
         public String getServiceId() { return serviceId; }
         public String getServiceName() { return serviceName; }
+        public String getClusterTargetId() { return clusterTargetId; }
+        public String getContextName() { return contextName; }
+        public String getCredentialRef() { return credentialRef; }
+        public Set<String> getAllowedNamespaces() { return allowedNamespaces; }
+        public String getWorkloadKind() { return workloadKind; }
+        public Map<String, String> getSelector() { return selector; }
+        public void setSelector(Map<String, String> selector) {
+            this.selector = selector == null ? new LinkedHashMap<>() : new LinkedHashMap<>(selector);
+        }
         public String getNamespace() { return namespace; }
         public String getWorkloadName() { return workloadName; }
         public String getImage() { return image; }
@@ -143,10 +172,25 @@ public class ClusterRuntimeService implements ClusterRuntime {
 
     private final Map<String, ClusterWorkload> workloads = new ConcurrentHashMap<>();
 
+    @Override
+    public void registerWorkload(WorkloadRegistration registration) {
+        workloads.put(registration.serviceId(), new ClusterWorkload(registration));
+    }
+
+    /** Legacy simulator seam used by deterministic tests. */
     public void registerWorkload(String serviceId, String serviceName, String workloadName,
                                  String namespace, String image, int replicas) {
-        workloads.put(serviceId,
-                new ClusterWorkload(serviceId, serviceName, workloadName, namespace, image, replicas));
+        WorkloadRegistration registration = new WorkloadRegistration(
+                serviceId, serviceName, null, null, null, Set.of(), namespace,
+                "Deployment", workloadName,
+                Map.of("app", workloadName == null ? serviceName : workloadName),
+                image, replicas);
+        registerWorkload(registration);
+    }
+
+    @Override
+    public boolean confirmWorkloadIdentity(WorkloadRegistration registration) {
+        return workloads.containsKey(registration.serviceId());
     }
 
     public ClusterWorkload getWorkload(String serviceId) {

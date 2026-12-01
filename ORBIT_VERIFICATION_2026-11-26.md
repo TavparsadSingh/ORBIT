@@ -159,3 +159,15 @@ The checks confirm the deployed Role is namespace-scoped and excludes destructiv
 **Phase 0 focused acceptance command:** `mvn -B -f backend/pom.xml "-Dtest=ActionControllerTest,ApprovalControllerTest,ActionTransitionServiceIntegrationTest,PolicyEngineTest,KubernetesClusterAdapterTest" test` passed 64/64 tests, 0 failures/errors/skips, exit 0, at 2026-11-27 21:03:40 Asia/Kolkata. An initial attempt was blocked before test execution by the sandbox's Maven cache lock restriction; the same command succeeded via the approved elevated path.
 
 **Phase 0 readout:** The focused acceptance suite, full 92-test backend suite, and authenticated Kind health/read check have passed. Phase 0 acceptance is closed. No live cluster mutation was issued. A complete authenticated HTTP approval → execution → fresh verification → persisted audit workflow against the live target remains unverified. Compose/full-stack, cloud, generic target registration, and application-level PostgreSQL persistence/restart workflows remain later-phase work.
+
+## Fast-track Gate 2 backend verification — 2026-11-27
+
+**Focused regression suite:** `mvn -B -f backend/pom.xml '-Dtest=KubernetesClusterAdapterTest,IncidentControllerTest,ServiceControllerTest' test` passed 45/45 tests, with 0 failures/errors/skips.
+
+**Full backend suite:** `mvn -B -f backend/pom.xml test` passed 136 tests with 0 failures/errors and 2 existing skipped Windows-specific permission cases; BUILD SUCCESS at 2026-11-27 23:31:44 Asia/Kolkata. Optional Flyway community metadata returned HTTP 401; it did not affect the build.
+
+**Regression behavior:** An incomplete Kubernetes Deployment rollout is `DEGRADED` when the old replica set is still ready but `updatedReplicas < desiredReplicas`. Live `/services/{id}/inject-fault` is disabled because its adapter path changes only shadow memory. `POST /incidents` rejects healthy, stale, unknown, or non-Kubernetes observations and only creates from a fresh Kubernetes `DEGRADED`/`UNHEALTHY` snapshot. Missing AI recommendation output now fails with `AI_NO_SAFE_RECOMMENDATION`, without creating an action or approval.
+
+**Local Kind read check:** `kind-orbit-cluster` control-plane and two workers were Ready. In `orbit-demo`, orders/payments/inventory were 2/2 and weather was 1/1; all listed Pods were Running. These read-only observations do not prove the planned failure → incident → approval → recovery workflow; no live workload was mutated in this verification.
+
+**Frontend verification:** `npm test` passed 129/129 tests. `npm run build` passed. `npm run lint` exited 0 and reports one pre-existing `react(set-state-in-effect)` warning at `frontend/src/components/service/RegisterServiceModal.tsx:30`. Runtime config now defaults to the live HTTP API; mock mode requires explicit `VITE_USE_MOCK=true`.

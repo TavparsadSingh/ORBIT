@@ -4,6 +4,7 @@ import { useAuth } from '../auth/useAuth'
 import { env } from '../config/env'
 import { Button } from './Button'
 import { NoticeBar } from './NoticeBar'
+import { AskOrbitDrawer } from './AskOrbitDrawer'
 import { resetDemoState } from '../services/mock/mockApi'
 import { RotateCredentialsModal } from './auth/RotateCredentialsModal'
 import { useTheme } from '../theme/useTheme'
@@ -50,6 +51,7 @@ export function AppShell() {
           </NavLink>
         </nav>
         <div className="topbar-right">
+          <AskOrbitDrawer />
           <button
             type="button"
             className="theme-toggle"

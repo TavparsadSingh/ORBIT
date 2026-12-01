@@ -17,6 +17,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -87,9 +88,11 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
         return thread;
     }, new ThreadPoolExecutor.AbortPolicy());
     private final ObjectMapper objectMapper;
+    private final KubeconfigResolver kubeconfigResolver;
 
-    public KubernetesClusterAdapter(ObjectMapper objectMapper) {
+    public KubernetesClusterAdapter(ObjectMapper objectMapper, KubeconfigResolver kubeconfigResolver) {
         this.objectMapper = objectMapper;
+        this.kubeconfigResolver = kubeconfigResolver;
     }
 
     /** Minimal live Deployment observation used for post-action verification. */
@@ -112,10 +115,15 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
         ClusterRuntimeService.ClusterWorkload workload = workloadCache.get(serviceId);
         if (workload == null) return Optional.empty();
 
-        String deployment = deploymentName(serviceId, workload);
-        String namespace = namespace(workload);
-        KubectlResult deploymentResult = runKubectl(
-                "get", "deployment", deployment, "-n", namespace, "-o", "json");
+        String deployment;
+        try {
+            requireNamespace(workload);
+            deployment = deploymentName(serviceId, workload);
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+        KubectlResult deploymentResult = runWorkloadKubectl(workload,
+                "get", "deployment", deployment, "-o", "json");
         if (!deploymentResult.success()) return Optional.empty();
 
         try {
@@ -126,7 +134,7 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
             if (currentRevision < 1) return Optional.empty();
 
             List<String> warnings = new ArrayList<>();
-            List<Map<String, Object>> history = collectRolloutHistory(namespace, deployment, warnings);
+            List<Map<String, Object>> history = collectRolloutHistory(workload, deployment, warnings);
             if (!warnings.isEmpty() || history.isEmpty()) return Optional.empty();
             Set<Integer> availableRevisions = new TreeSet<>();
             for (Map<String, Object> entry : history) {
@@ -148,7 +156,7 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
             return ServiceHealthSnapshot.unknown("KUBERNETES", "registered workload not found");
         }
         try {
-            namespace(workload);
+            requireNamespace(workload);
         } catch (IllegalArgumentException e) {
             return ServiceHealthSnapshot.unknown("KUBERNETES", e.getMessage());
         }
@@ -209,11 +217,11 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
     }
 
     private ServiceHealthSnapshot readHealthSnapshot(ClusterRuntimeService.ClusterWorkload workload) {
-        String namespace = namespace(workload);
+        String namespace = requireNamespace(workload);
         String deployment = deploymentName(workload.getServiceId(), workload);
-        String selector = deploymentSelector(deployment);
-        KubectlResult result = runKubectl(
-                "get", "deployment,pods", "-l", selector, "-n", namespace, "-o", "json");
+        String selector = selectorExpression(workload);
+        KubectlResult result = runWorkloadKubectl(workload,
+                "get", "deployment,pods", "-l", selector, "-o", "json");
         if (!result.success()) {
             return ServiceHealthSnapshot.unknown("KUBERNETES", "cluster health read failed: " + truncate(result.output()));
         }
@@ -251,15 +259,19 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
             JsonNode generationNode = metadata.path("generation");
             JsonNode observedNode = status.path("observedGeneration");
             JsonNode availableNode = status.path("availableReplicas");
+            JsonNode updatedNode = status.path("updatedReplicas");
             if (!desiredNode.isIntegralNumber() || desiredNode.asInt() < 0
                     || !generationNode.isIntegralNumber() || generationNode.asLong() < 1
                     || !observedNode.isIntegralNumber() || observedNode.asLong() < 0
                     || (availableNode.isValueNode() && !availableNode.isIntegralNumber())
-                    || (availableNode.isIntegralNumber() && availableNode.asInt() < 0)) {
+                    || (availableNode.isIntegralNumber() && availableNode.asInt() < 0)
+                    || (updatedNode.isValueNode() && !updatedNode.isIntegralNumber())
+                    || (updatedNode.isIntegralNumber() && updatedNode.asInt() < 0)) {
                 return ServiceHealthSnapshot.unknown("KUBERNETES", "Deployment health fields are missing or invalid");
             }
             int desired = desiredNode.asInt();
             int available = availableNode.isIntegralNumber() ? availableNode.asInt() : 0;
+            int updated = updatedNode.isIntegralNumber() ? updatedNode.asInt() : 0;
             long generation = generationNode.asLong();
             long observedGeneration = observedNode.asLong();
 
@@ -269,8 +281,8 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
             for (JsonNode pod : pods) {
                 JsonNode podMetadata = pod.path("metadata");
                 String podName = podMetadata.path("name").asText();
-                if (!"orbit-demo".equals(podMetadata.path("namespace").asText())
-                        || !deployment.equals(podMetadata.path("labels").path("app").asText())
+                if (!namespace.equals(podMetadata.path("namespace").asText())
+                        || !selectorMatches(podMetadata.path("labels"), workload.getSelector())
                         || podName.isBlank() || !podNames.add(podName)) {
                     return ServiceHealthSnapshot.unknown("KUBERNETES", "Pod identity does not match the registered workload");
                 }
@@ -325,6 +337,9 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
             } else if (available < desired) {
                 healthStatus = "DEGRADED";
                 reason = "some desired replicas are not ready";
+            } else if (updated < desired) {
+                healthStatus = "DEGRADED";
+                reason = "Deployment rollout incomplete: updated replicas " + updated + "/" + desired;
             } else {
                 healthStatus = "HEALTHY";
             }
@@ -372,17 +387,113 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
     }
 
     @Override
-    public void registerWorkload(String serviceId, String serviceName, String workloadName,
-                                 String namespace, String image, int desiredReplicas) {
-        String ns = (namespace != null && !namespace.isBlank()) ? namespace : DEFAULT_NAMESPACE;
-        if (!DEFAULT_NAMESPACE.equals(ns)) {
-            throw new IllegalArgumentException("Kubernetes workloads are restricted to namespace " + DEFAULT_NAMESPACE);
+    public void registerWorkload(WorkloadRegistration registration) {
+        if (registration.clusterTargetId() == null || registration.contextName() == null
+                || registration.credentialRef() == null || registration.allowedNamespaces().isEmpty()) {
+            throw new IllegalArgumentException("Live workload registration requires an explicit cluster target");
         }
-        ClusterRuntimeService.ClusterWorkload w = new ClusterRuntimeService.ClusterWorkload(
-                serviceId, serviceName, workloadName, ns, image, desiredReplicas
-        );
-        workloadCache.put(serviceId, w);
-        logTarget("register", w.getWorkloadName(), deploymentSelector(w.getWorkloadName()), ns);
+        if (!registration.allowedNamespaces().contains(registration.namespace())) {
+            throw new IllegalArgumentException("Namespace is not allowed by the cluster target");
+        }
+        ClusterRuntimeService.ClusterWorkload w = new ClusterRuntimeService.ClusterWorkload(registration);
+        if (w.getSelector().isEmpty()) {
+            throw new IllegalArgumentException("Live workload registration requires an explicit selector");
+        }
+        workloadCache.put(registration.serviceId(), w);
+        logTarget("register", w.getWorkloadName(), selectorExpression(w), registration.namespace());
+    }
+
+    @Override
+    public void validateWorkload(WorkloadRegistration registration) {
+        ClusterRuntimeService.ClusterWorkload w = new ClusterRuntimeService.ClusterWorkload(registration);
+        requireNamespace(w);
+        JsonNode deployment = readDeployment(w);
+        if (deployment == null) {
+            throw new ApiException("INVALID_PARAMETERS",
+                    "Deployment was not found or could not be read from the target.", HttpStatus.BAD_REQUEST);
+        }
+        verifyDeploymentIdentity(w, deployment, true);
+    }
+
+    @Override
+    public boolean confirmWorkloadIdentity(WorkloadRegistration registration) {
+        try {
+            ClusterRuntimeService.ClusterWorkload w = new ClusterRuntimeService.ClusterWorkload(registration);
+            requireNamespace(w);
+            JsonNode deployment = readDeployment(w);
+            if (deployment == null) return false;
+            verifyDeploymentIdentity(w, deployment, false);
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private JsonNode readDeployment(ClusterRuntimeService.ClusterWorkload w) {
+        KubectlResult result = runWorkloadKubectl(w,
+                "get", "deployment", w.getWorkloadName(), "-o", "json");
+        if (!result.success()) {
+            if (!result.output().isBlank()) {
+                log.warn("[K8s-Adapter] Deployment read failed for {}/{}", w.getNamespace(), w.getWorkloadName());
+            }
+            return null;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(result.output());
+            if (!"Deployment".equals(root.path("kind").asText())) return null;
+            if (!w.getWorkloadName().equals(root.path("metadata").path("name").asText())) return null;
+            if (!w.getNamespace().equals(root.path("metadata").path("namespace").asText())) return null;
+            return root;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * The exact Deployment must expose the supplied matchLabels and no
+     * matchExpressions, and no other Deployment in the namespace may share the
+     * same matchLabels (ambiguous registration is rejected).
+     */
+    private void verifyDeploymentIdentity(ClusterRuntimeService.ClusterWorkload w, JsonNode deployment,
+                                          boolean requireUnambiguous) {
+        JsonNode matchLabels = deployment.path("spec").path("selector").path("matchLabels");
+        JsonNode matchExpressions = deployment.path("spec").path("selector").path("matchExpressions");
+        if (!matchLabels.isObject() || !matchExpressions.isMissingNode() && !matchExpressions.isNull()) {
+            throw new ApiException("INVALID_PARAMETERS",
+                    "Deployment selector is unsupported or contains matchExpressions.", HttpStatus.BAD_REQUEST);
+        }
+        Map<String, String> actual = new LinkedHashMap<>();
+        matchLabels.fields().forEachRemaining(entry -> actual.put(entry.getKey(), entry.getValue().asText()));
+        if (!actual.equals(w.getSelector())) {
+            throw new ApiException("INVALID_PARAMETERS",
+                    "Deployment selector does not exactly match the supplied selector.", HttpStatus.BAD_REQUEST);
+        }
+        if (!requireUnambiguous) return;
+
+        KubectlResult list = runWorkloadKubectl(w, "get", "deployments", "-o", "json");
+        if (!list.success()) {
+            throw new ApiException("KUBERNETES_UNAVAILABLE",
+                    "The target could not verify Deployment ambiguity.", HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        int matches = 0;
+        try {
+            JsonNode items = objectMapper.readTree(list.output()).path("items");
+            for (JsonNode item : items) {
+                JsonNode candidateLabels = item.path("spec").path("selector").path("matchLabels");
+                if (!candidateLabels.isObject()) continue;
+                Map<String, String> candidate = new LinkedHashMap<>();
+                candidateLabels.fields().forEachRemaining(entry ->
+                        candidate.put(entry.getKey(), entry.getValue().asText()));
+                if (candidate.equals(w.getSelector())) matches++;
+            }
+        } catch (Exception e) {
+            throw new ApiException("KUBERNETES_UNAVAILABLE",
+                    "The target could not verify Deployment ambiguity.", HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        if (matches != 1) {
+            throw new ApiException("INVALID_PARAMETERS",
+                    "Deployment selector is missing or ambiguous in the target namespace.", HttpStatus.BAD_REQUEST);
+        }
     }
 
     /**
@@ -420,15 +531,14 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
 
     @Override
     public void executeRestart(String serviceId) {
-        ClusterRuntimeService.ClusterWorkload w = workloadCache.get(serviceId);
+        ClusterRuntimeService.ClusterWorkload w = requireWorkload(serviceId);
         String deployment = deploymentName(serviceId, w);
-        String namespace = namespace(w);
-        String selector = deploymentSelector(deployment);
+        String namespace = requireNamespace(w);
+        String selector = selectorExpression(w);
 
         logTarget("restart_service", deployment, selector, namespace);
-        KubectlResult result = runKubectl(
-                "rollout", "restart", "deployment/" + deployment, "-n", namespace
-        );
+        KubectlResult result = runWorkloadKubectl(w,
+                "rollout", "restart", "deployment/" + deployment);
         requireSuccess("restart_service", result);
 
         if (w != null) {
@@ -442,17 +552,16 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
 
     @Override
     public void executeRollback(String serviceId, int targetRevision) {
-        ClusterRuntimeService.ClusterWorkload w = workloadCache.get(serviceId);
+        ClusterRuntimeService.ClusterWorkload w = requireWorkload(serviceId);
         String deployment = deploymentName(serviceId, w);
-        String namespace = namespace(w);
-        String selector = deploymentSelector(deployment);
+        String namespace = requireNamespace(w);
+        String selector = selectorExpression(w);
         int revision = Math.max(1, targetRevision);
 
         logTarget("rollback_deployment revision " + revision, deployment, selector, namespace);
-        KubectlResult result = runKubectl(
+        KubectlResult result = runWorkloadKubectl(w,
                 "rollout", "undo", "deployment/" + deployment,
-                "--to-revision=" + revision, "-n", namespace
-        );
+                "--to-revision=" + revision);
         requireSuccess("rollback_deployment", result);
 
         if (w != null) {
@@ -472,16 +581,15 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
                     + " violates policy bounds [" + MIN_REPLICAS + ".." + MAX_REPLICAS + "]");
         }
 
-        ClusterRuntimeService.ClusterWorkload w = workloadCache.get(serviceId);
+        ClusterRuntimeService.ClusterWorkload w = requireWorkload(serviceId);
         String deployment = deploymentName(serviceId, w);
-        String namespace = namespace(w);
-        String selector = deploymentSelector(deployment);
+        String namespace = requireNamespace(w);
+        String selector = selectorExpression(w);
 
         logTarget("scale_service (" + targetReplicas + " replicas)", deployment, selector, namespace);
-        KubectlResult result = runKubectl(
+        KubectlResult result = runWorkloadKubectl(w,
                 "scale", "deployment/" + deployment,
-                "--replicas=" + targetReplicas, "-n", namespace
-        );
+                "--replicas=" + targetReplicas);
         requireSuccess("scale_service", result);
 
         if (w != null) {
@@ -495,10 +603,10 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
 
     @Override
     public Map<String, Object> gatherEvidenceBundle(String serviceId) {
-        ClusterRuntimeService.ClusterWorkload w = workloadCache.get(serviceId);
+        ClusterRuntimeService.ClusterWorkload w = requireWorkload(serviceId);
         String deployment = deploymentName(serviceId, w);
-        String namespace = namespace(w);
-        String selector = deploymentSelector(deployment);
+        String namespace = requireNamespace(w);
+        String selector = selectorExpression(w);
 
         logTarget("collect_evidence", deployment, selector, namespace);
 
@@ -519,7 +627,7 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
         List<String> warnings = new ArrayList<>();
 
         // --- 1. Pods: phase, container statuses, restart counts, termination reasons ---
-        KubectlResult podsResult = queryPods(namespace, selector);
+        KubectlResult podsResult = queryPods(w, selector);
         evidence.put("rawPods", podsResult.output());
 
         List<Map<String, Object>> podList = parsePods(podsResult, w, deployment, warnings);
@@ -527,15 +635,15 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
         evidence.put("kubernetes", Map.of("pods", podList));
 
         // --- 2. Events: filtered to target workload/pods ---
-        List<Map<String, Object>> events = collectEvents(namespace, deployment, warnings);
+        List<Map<String, Object>> events = collectEvents(w, deployment, warnings);
         evidence.put("events", events);
 
         // --- 3. Logs: current and --previous when restartCount > 0 ---
-        List<Map<String, Object>> logs = collectLogs(namespace, selector, podList, podsResult.success(), warnings);
+        List<Map<String, Object>> logs = collectLogs(w, selector, podList, podsResult.success(), warnings);
         evidence.put("logs", logs);
 
         // --- 4. Rollout history ---
-        List<Map<String, Object>> rolloutHistory = collectRolloutHistory(namespace, deployment, warnings);
+        List<Map<String, Object>> rolloutHistory = collectRolloutHistory(w, deployment, warnings);
         evidence.put("rolloutHistory", rolloutHistory);
 
         // --- 5. Prometheus metrics (optional, graceful degradation) ---
@@ -570,9 +678,9 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
         return evidence;
     }
 
-    /** kubectl get pods -l <selector> -n <ns> -o json */
-    private KubectlResult queryPods(String namespace, String selector) {
-        return runKubectl("get", "pods", "-l", selector, "-n", namespace, "-o", "json");
+    /** kubectl get pods -l <selector> with explicit target/context/namespace. */
+    private KubectlResult queryPods(ClusterRuntimeService.ClusterWorkload w, String selector) {
+        return runWorkloadKubectl(w, "get", "pods", "-l", selector, "-o", "json");
     }
 
     /** Parse kubectl pods JSON into List<Map>, with shadow-state fallback. */
@@ -651,9 +759,10 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
     }
 
     /** kubectl get events -n <ns> --sort-by=.lastTimestamp -o json, filtered to target workload */
-    private List<Map<String, Object>> collectEvents(String namespace, String deployment, List<String> warnings) {
-        KubectlResult eventsResult = runKubectl(
-                "get", "events", "-n", namespace, "--sort-by=.lastTimestamp", "-o", "json"
+    private List<Map<String, Object>> collectEvents(ClusterRuntimeService.ClusterWorkload w,
+                                                    String deployment, List<String> warnings) {
+        KubectlResult eventsResult = runWorkloadKubectl(w,
+                "get", "events", "--sort-by=.lastTimestamp", "-o", "json"
         );
         List<Map<String, Object>> events = new ArrayList<>();
         if (eventsResult.success()) {
@@ -692,7 +801,7 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
     }
 
     /** Collect current logs + --previous logs when restartCount > 0. Logs use label selector. */
-    private List<Map<String, Object>> collectLogs(String namespace, String selector,
+    private List<Map<String, Object>> collectLogs(ClusterRuntimeService.ClusterWorkload w, String selector,
                                                   List<Map<String, Object>> podList,
                                                   boolean clusterReachable,
                                                   List<String> warnings) {
@@ -716,8 +825,8 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
         }
 
         // Issue current logs via label selector
-        KubectlResult logsResult = runKubectl(
-                "logs", "-n", namespace, "-l", selector, "--tail=40"
+        KubectlResult logsResult = runWorkloadKubectl(w,
+                "logs", "-l", selector, "--tail=40"
         );
         String logOutput = truncate(logsResult.success() ? logsResult.output() : "Logs unavailable: " + logsResult.output());
         logs.add(Map.of(
@@ -730,8 +839,8 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
 
         // Issue --previous logs if total restarts > 0
         if (podRestartTotal > 0) {
-            KubectlResult prevLogsResult = runKubectl(
-                    "logs", "-n", namespace, "-l", selector, "--previous", "--tail=40"
+            KubectlResult prevLogsResult = runWorkloadKubectl(w,
+                    "logs", "-l", selector, "--previous", "--tail=40"
             );
             String prevLogOutput = truncate(prevLogsResult.success() ? prevLogsResult.output() : "Previous logs unavailable: " + prevLogsResult.output());
             logs.add(Map.of(
@@ -747,9 +856,10 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
     }
 
     /** kubectl rollout history deployment/<workload> -n <ns> */
-    private List<Map<String, Object>> collectRolloutHistory(String namespace, String deployment, List<String> warnings) {
-        KubectlResult rolloutResult = runKubectl(
-                "rollout", "history", "deployment/" + deployment, "-n", namespace
+    private List<Map<String, Object>> collectRolloutHistory(ClusterRuntimeService.ClusterWorkload w,
+                                                           String deployment, List<String> warnings) {
+        KubectlResult rolloutResult = runWorkloadKubectl(w,
+                "rollout", "history", "deployment/" + deployment
         );
         List<Map<String, Object>> rolloutHistory = new ArrayList<>();
         if (rolloutResult.success()) {
@@ -859,31 +969,28 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
     @Override
     public Map<String, Object> verifyAction(String serviceId, String verifyMode) {
         String mode = (verifyMode != null) ? verifyMode.trim().toUpperCase() : "AUTO";
+        if (!"AUTO".equals(mode)) {
+            throw new IllegalArgumentException("Live Kubernetes verification supports AUTO mode only.");
+        }
         Map<String, String> checks = new LinkedHashMap<>();
         String status;
-
-        if ("SIMULATE_FAILED".equals(mode)) {
-            status = "FAILED";
-            checks.put("kubernetesHealth", "CRITICAL");
-            checks.put("deploymentState", "DEGRADED");
-            checks.put("applicationHealth", "FAILING");
-            checks.put("relevantMetrics", "CRITICAL");
-        } else if ("SIMULATE_INCONCLUSIVE".equals(mode)) {
+        ClusterRuntimeService.ClusterWorkload w = workloadCache.get(serviceId);
+        if (w == null) {
             status = "INCONCLUSIVE";
             checks.put("kubernetesHealth", "UNKNOWN");
             checks.put("deploymentState", "UNKNOWN");
             checks.put("applicationHealth", "UNKNOWN");
-            checks.put("relevantMetrics", "STALE");
-        } else {
-            ClusterRuntimeService.ClusterWorkload w = workloadCache.get(serviceId);
-            String deployment = deploymentName(serviceId, w);
-            String selector = deploymentSelector(deployment);
-            String ns = namespace(w);
-            logTarget("verify_action", deployment, selector, ns);
+            checks.put("relevantMetrics", "UNAVAILABLE");
+            return verificationResult(status, checks);
+        }
+        String deployment = deploymentName(serviceId, w);
+        String selector = selectorExpression(w);
+        String ns = requireNamespace(w);
+        logTarget("verify_action", deployment, selector, ns);
 
             // 1. Check deployment generation and replica counts
-            KubectlResult live = runKubectl(
-                    "get", "deployment", deployment, "-n", ns, "-o", "json"
+            KubectlResult live = runWorkloadKubectl(w,
+                    "get", "deployment", deployment, "-o", "json"
             );
             DeploymentObservation observation = live.success()
                     ? readDeploymentObservation(live.output())
@@ -908,7 +1015,7 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
 
                 if (fullyAvailable) {
                     // 2. Additional check: pod container ready == true
-                    boolean podsReady = checkPodReadiness(ns, selector);
+                    boolean podsReady = checkPodReadiness(w, selector);
                     if (podsReady) {
                         status = "SUCCESS";
                         checks.put("kubernetesHealth", "HEALTHY");
@@ -936,8 +1043,11 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
                     checks.put("relevantMetrics", "ELEVATED");
                 }
             }
-        }
 
+        return verificationResult(status, checks);
+    }
+
+    private Map<String, Object> verificationResult(String status, Map<String, String> checks) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("verificationId", "verify-" + UUID.randomUUID().toString().substring(0, 8));
         result.put("status", status);
@@ -951,9 +1061,9 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
      * Checks pod container ready == true across matching pods via kubectl get pods -o json.
      * Does NOT use pods/exec (preserves least-privilege RBAC SEC-07).
      */
-    private boolean checkPodReadiness(String namespace, String selector) {
-        KubectlResult podsResult = runKubectl(
-                "get", "pods", "-l", selector, "-n", namespace, "-o", "json"
+    private boolean checkPodReadiness(ClusterRuntimeService.ClusterWorkload w, String selector) {
+        KubectlResult podsResult = runWorkloadKubectl(w,
+                "get", "pods", "-l", selector, "-o", "json"
         );
         if (!podsResult.success()) {
             return false;
@@ -1063,8 +1173,22 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
         return serviceId;
     }
 
-    private String deploymentSelector(String resolvedDeployment) {
-        return "app=" + resolvedDeployment;
+    private String selectorExpression(ClusterRuntimeService.ClusterWorkload w) {
+        if (w == null || w.getSelector().isEmpty()) {
+            throw new IllegalArgumentException("Workload selector is unavailable");
+        }
+        return new TreeMap<>(w.getSelector()).entrySet().stream()
+                .map(entry -> entry.getKey() + "=" + entry.getValue())
+                .collect(java.util.stream.Collectors.joining(","));
+    }
+
+    private boolean selectorMatches(JsonNode labels, Map<String, String> selector) {
+        if (labels == null || !labels.isObject() || selector == null || selector.isEmpty()) return false;
+        for (Map.Entry<String, String> entry : selector.entrySet()) {
+            JsonNode value = labels.get(entry.getKey());
+            if (value == null || !entry.getValue().equals(value.asText())) return false;
+        }
+        return true;
     }
 
     private void logTarget(String operation, String deployment, String selector, String namespace) {
@@ -1090,14 +1214,54 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
         }
     }
 
-    private String namespace(ClusterRuntimeService.ClusterWorkload w) {
-        String resolved = (w != null && w.getNamespace() != null && !w.getNamespace().isBlank())
-                ? w.getNamespace()
-                : DEFAULT_NAMESPACE;
-        if (!DEFAULT_NAMESPACE.equals(resolved)) {
-            throw new IllegalArgumentException("Kubernetes operations are restricted to namespace " + DEFAULT_NAMESPACE);
+    private String requireNamespace(ClusterRuntimeService.ClusterWorkload w) {
+        if (w == null || w.getNamespace() == null || w.getNamespace().isBlank()) {
+            throw new IllegalArgumentException("Workload namespace is unavailable");
         }
-        return resolved;
+        if (!ClusterTargetService.requireNamespace(w.getNamespace()).equals(w.getNamespace())) {
+            throw new IllegalArgumentException("Workload namespace is invalid");
+        }
+        if (w.getAllowedNamespaces().isEmpty() || !w.getAllowedNamespaces().contains(w.getNamespace())) {
+            throw new IllegalArgumentException("Workload namespace is not allowed by the cluster target");
+        }
+        return w.getNamespace();
+    }
+
+    private ClusterRuntimeService.ClusterWorkload requireWorkload(String serviceId) {
+        ClusterRuntimeService.ClusterWorkload workload = workloadCache.get(serviceId);
+        if (workload == null) {
+            throw new ApiException("KUBERNETES_UNAVAILABLE",
+                    "Workload is not registered for an enabled, validated target.",
+                    HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        return workload;
+    }
+
+    /** Every workload command carries explicit kubeconfig, context, and namespace. */
+    private KubectlResult runWorkloadKubectl(ClusterRuntimeService.ClusterWorkload w, String... args) {
+        if (w == null) {
+            return KubectlResult.failed("workload is not registered");
+        }
+        String namespace;
+        try {
+            namespace = requireNamespace(w);
+        } catch (RuntimeException e) {
+            return KubectlResult.failed("workload namespace is not allowed");
+        }
+        Path kubeconfig;
+        try {
+            kubeconfig = kubeconfigResolver.resolve(w.getCredentialRef());
+        } catch (RuntimeException e) {
+            return KubectlResult.failed("target credential is unavailable");
+        }
+        List<String> command = new ArrayList<>(Arrays.asList(args));
+        command.add("--kubeconfig");
+        command.add(kubeconfig.toString());
+        command.add("--context");
+        command.add(w.getContextName());
+        command.add("--namespace");
+        command.add(namespace);
+        return runKubectl(command.toArray(String[]::new));
     }
 
     private String truncate(String value) {

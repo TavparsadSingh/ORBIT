@@ -14,7 +14,7 @@ import { WorkflowLegend } from '../components/WorkflowLegend'
 import { useAsyncData } from '../hooks/useAsyncData'
 import { useLiveTelemetry } from '../hooks/useLiveTelemetry'
 import { api } from '../services/api'
-import type { Approval, Incident, IncidentSummary, ServiceSummary } from '../services/api/types'
+import type { Approval, ClusterTarget, Incident, IncidentSummary, ServiceSummary } from '../services/api/types'
 import { formatDateTime } from '../utils/format'
 import { statusTone } from '../utils/status'
 import { actionLabel, currentStageName, isTerminal, verificationLabel } from '../utils/workflow'
@@ -22,6 +22,7 @@ import { actionLabel, currentStageName, isTerminal, verificationLabel } from '..
 interface DashboardData {
   projectId: string | null
   services: ServiceSummary[]
+  targets: ClusterTarget[]
   summaries: IncidentSummary[]
   approvals: Approval[]
   recentActions: Incident[]
@@ -31,6 +32,7 @@ interface DashboardData {
 const EMPTY: DashboardData = {
   projectId: null,
   services: [],
+  targets: [],
   summaries: [],
   approvals: [],
   recentActions: [],
@@ -51,10 +53,11 @@ async function loadDashboard(): Promise<DashboardData> {
   const projectId = projects.projects[0]?.id ?? null
   if (!projectId) return EMPTY
 
-  const [servicesRes, incidentsRes, approvalsRes] = await Promise.all([
+  const [servicesRes, incidentsRes, approvalsRes, targetsRes] = await Promise.all([
     api.getServices(projectId),
     api.getIncidents(projectId),
     api.getPendingApprovals(),
+    api.getClusterTargets(projectId),
   ])
   const summaries = incidentsRes.incidents
   const incidents = await Promise.all(summaries.map((summary) => api.getIncident(summary.id)))
@@ -71,6 +74,7 @@ async function loadDashboard(): Promise<DashboardData> {
   return {
     projectId,
     services: servicesRes.services,
+    targets: targetsRes.targets,
     summaries,
     approvals: approvalsRes.approvals,
     recentActions,
@@ -100,7 +104,7 @@ export default function DashboardPage() {
   if (error) return <ErrorState error={error} onRetry={reload} />
   if (!data) return null
 
-  const { summaries, approvals, recentActions, recentVerifications, projectId } = data
+  const { summaries, approvals, recentActions, recentVerifications, projectId, targets } = data
   const services = liveServices ?? data.services
   const active = summaries.filter((summary) => !isTerminal(summary.status))
   const healthy = services.filter((service) => service.status === 'HEALTHY').length
@@ -140,9 +144,27 @@ export default function DashboardPage() {
 
       <div className="stat-row">
         <Stat label="Services" value={services.length} />
+        <Stat label="Cluster targets" value={targets.length} />
         <Stat label="Active incidents" value={active.length} tone={active.length > 0 ? 'warn' : 'ok'} />
         <Stat label="Pending approvals" value={approvals.length} tone={approvals.length > 0 ? 'warn' : 'ok'} />
       </div>
+
+      <Card title="Cluster targets" actions={<span className="muted">Read-only kubeconfig mounts</span>}>
+        {targets.length === 0 ? (
+          <EmptyState title="No cluster targets" message="A project admin must add and enable a target before Services can be observed." />
+        ) : (
+          <ul className="service-list">
+            {targets.map((target) => (
+              <li key={target.id} className="service-list-item">
+                <strong>{target.name}</strong>
+                <span className="muted mono">{target.contextName}</span>
+                <span className="muted">{target.allowedNamespaces.join(', ')}</span>
+                <Badge tone={target.enabled ? 'ok' : 'warn'}>{target.enabled ? 'ENABLED' : 'DISABLED'}</Badge>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
 
       <div className="grid-2">
         <Card title="Services" actions={<Link className="link" to="/services">View all</Link>}>

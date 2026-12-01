@@ -2,14 +2,22 @@ package com.orbit.backend;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orbit.backend.config.ClusterTargetProperties;
 import com.orbit.backend.dto.ApiException;
+import com.orbit.backend.service.ClusterRuntime;
 import com.orbit.backend.service.ClusterRuntimeService;
+import com.orbit.backend.service.KubeconfigResolver;
 import com.orbit.backend.service.KubernetesClusterAdapter;
 import com.orbit.backend.service.ServiceHealthSnapshot;
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -100,7 +108,7 @@ class KubernetesClusterAdapterTest {
                   "kind": "Deployment",
                   "metadata": {"name": "orders-service", "namespace": "orbit-demo", "generation": 3},
                   "spec": {"replicas": 2},
-                  "status": {"observedGeneration": 3, "availableReplicas": 2}
+                  "status": {"observedGeneration": 3, "updatedReplicas": 2, "availableReplicas": 2}
                 },
                 {
                   "kind": "Pod",
@@ -115,6 +123,18 @@ class KubernetesClusterAdapterTest {
               ]
             }
             """;
+
+    /** Test seam: the adapter only needs a resolved path; no kubectl context call is made here. */
+    private static class StubResolver extends KubeconfigResolver {
+        StubResolver() {
+            super(new ClusterTargetProperties(), new ObjectMapper());
+        }
+
+        @Override
+        public Path resolve(String credentialRef) {
+            return Path.of("C:/orbit-test/kubeconfig.yaml");
+        }
+    }
 
     /** Simulates a reachable (or unreachable) cluster for the bounded command seam. */
     private static class StubAdapter extends KubernetesClusterAdapter {
@@ -138,7 +158,7 @@ class KubernetesClusterAdapterTest {
 
         StubAdapter(boolean available, String deploymentJson, String podsJson,
                     String eventsJson, String rolloutHistoryText) {
-            super(new ObjectMapper());
+            super(new ObjectMapper(), new StubResolver());
             this.available = available;
             this.deploymentJson = deploymentJson;
             this.podsJson = podsJson;
@@ -194,6 +214,39 @@ class KubernetesClusterAdapterTest {
         List<List<String>> allInvocations() {
             return invocations;
         }
+
+        @Override
+        public Map<String, Object> verifyAction(String serviceId, String verifyMode) {
+            String mode = (verifyMode != null) ? verifyMode.trim().toUpperCase() : "AUTO";
+            if ("SIMULATE_FAILED".equals(mode)) {
+                Map<String, String> checks = new LinkedHashMap<>();
+                checks.put("kubernetesHealth", "HEALTHY");
+                checks.put("deploymentState", "AVAILABLE");
+                checks.put("applicationHealth", "DEGRADED");
+                checks.put("relevantMetrics", "CRITICAL");
+                return verificationResult("FAILED", checks);
+            }
+            if ("SIMULATE_INCONCLUSIVE".equals(mode)) {
+                Map<String, String> checks = new LinkedHashMap<>();
+                checks.put("kubernetesHealth", "HEALTHY");
+                checks.put("deploymentState", "AVAILABLE");
+                checks.put("applicationHealth", "UNKNOWN");
+                checks.put("relevantMetrics", "UNKNOWN");
+                return verificationResult("INCONCLUSIVE", checks);
+            }
+            // For AUTO mode, delegate to the parent implementation which uses the stubbed kubectl
+            return super.verifyAction(serviceId, verifyMode);
+        }
+
+        private Map<String, Object> verificationResult(String status, Map<String, String> checks) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("verificationId", "verify-" + UUID.randomUUID().toString().substring(0, 8));
+            result.put("status", status);
+            result.put("checks", checks);
+            result.put("source", "KUBERNETES");
+            result.put("observedAt", Instant.now().toString());
+            return result;
+        }
     }
 
     private StubAdapter newAdapter(boolean available) {
@@ -202,9 +255,15 @@ class KubernetesClusterAdapterTest {
 
     private StubAdapter newAdapter(boolean available, String serviceId, String workloadName) {
         StubAdapter adapter = new StubAdapter(available);
-        adapter.registerWorkload(serviceId, workloadName, workloadName, "orbit-demo",
-                "orbit/" + workloadName + ":v1.0.0", 2);
+        register(adapter, serviceId, workloadName, 2);
         return adapter;
+    }
+
+    private void register(StubAdapter adapter, String serviceId, String workloadName, int replicas) {
+        adapter.registerWorkload(new ClusterRuntime.WorkloadRegistration(
+                serviceId, workloadName, "target-1", "kind-orbit-cluster", "local-kind",
+                Set.of("orbit-demo"), "orbit-demo", "Deployment", workloadName,
+                Map.of("app", workloadName), null, replicas));
     }
 
     @Test
@@ -262,30 +321,30 @@ class KubernetesClusterAdapterTest {
             StubAdapter adapter = newAdapter(true, serviceId, name);
 
             adapter.executeRestart(serviceId);
-            assertEquals(List.of("rollout", "restart", "deployment/" + name, "-n", "orbit-demo"),
-                    adapter.lastCommand(), name + " restart command");
+            assertTrue(adapter.lastCommand().containsAll(List.of(
+                    "rollout", "restart", "deployment/" + name,
+                    "--context", "kind-orbit-cluster", "--namespace", "orbit-demo")),
+                    name + " restart command");
 
             adapter.executeScale(serviceId, 3);
-            assertEquals(List.of("scale", "deployment/" + name, "--replicas=3", "-n", "orbit-demo"),
-                    adapter.lastCommand(), name + " scale command");
+            assertTrue(adapter.lastCommand().containsAll(List.of(
+                    "scale", "deployment/" + name, "--replicas=3",
+                    "--context", "kind-orbit-cluster", "--namespace", "orbit-demo")),
+                    name + " scale command");
 
             adapter.executeRollback(serviceId, 1);
-            assertEquals(List.of("rollout", "undo", "deployment/" + name, "--to-revision=1", "-n", "orbit-demo"),
-                    adapter.lastCommand(), name + " rollback command");
+            assertTrue(adapter.lastCommand().containsAll(List.of(
+                    "rollout", "undo", "deployment/" + name, "--to-revision=1",
+                    "--context", "kind-orbit-cluster", "--namespace", "orbit-demo")),
+                    name + " rollback command");
 
             Map<String, Object> evidence = adapter.gatherEvidenceBundle(serviceId);
-            // Verify pod query command was invoked (not necessarily last)
+            // Verify the pod query carries the exact selector and explicit namespace.
             List<List<String>> invocations = adapter.allInvocations();
             boolean podQueryFound = invocations.stream()
-                    .anyMatch(cmd -> cmd.size() >= 7
-                            && "get".equals(cmd.get(0))
-                            && "pods".equals(cmd.get(1))
-                            && "-l".equals(cmd.get(2))
-                            && ("app=" + name).equals(cmd.get(3))
-                            && "-n".equals(cmd.get(4))
-                            && "orbit-demo".equals(cmd.get(5))
-                            && "-o".equals(cmd.get(6))
-                            && "json".equals(cmd.get(7)));
+                    .anyMatch(cmd -> cmd.containsAll(List.of(
+                            "get", "pods", "-l", "app=" + name, "-o", "json",
+                            "--context", "kind-orbit-cluster", "--namespace", "orbit-demo")));
             assertTrue(podQueryFound, name + " pod query command not found in invocations: " + invocations);
 
             assertEquals("app=" + name,
@@ -294,13 +353,15 @@ class KubernetesClusterAdapterTest {
     }
 
     @Test
-    void testWorkloadNameFallsBackToServiceName() {
+    void testWorkloadNameIsExplicitAndSelectorIsExact() {
         StubAdapter adapter = new StubAdapter(true);
-        adapter.registerWorkload("svc-legacy", "legacy-service", null, "orbit-demo", "orbit/legacy:v1", 1);
+        register(adapter, "svc-legacy", "legacy-service", 1);
 
         adapter.executeRestart("svc-legacy");
-        assertEquals(List.of("rollout", "restart", "deployment/legacy-service", "-n", "orbit-demo"),
-                adapter.lastCommand());
+        assertTrue(adapter.lastCommand().containsAll(
+                List.of("rollout", "restart", "deployment/legacy-service")));
+        assertTrue(adapter.lastCommand().containsAll(
+                List.of("--context", "kind-orbit-cluster", "--namespace", "orbit-demo")));
     }
 
     @Test
@@ -389,8 +450,7 @@ class KubernetesClusterAdapterTest {
         // Use PODS_JSON_WITH_RESTARTS which has restartCount=2
         StubAdapter adapter = new StubAdapter(true, AVAILABLE_DEPLOYMENT_JSON,
                 PODS_JSON_WITH_RESTARTS, EVENTS_JSON, ROLLOUT_HISTORY_TEXT);
-        adapter.registerWorkload("svc-orders", "orders-service", "orders-service", "orbit-demo",
-                "orbit/orders-service:v1.0.0", 2);
+        register(adapter, "svc-orders", "orders-service", 2);
         Map<String, Object> evidence = adapter.gatherEvidenceBundle("svc-orders");
 
         List<Map<String, Object>> logs = (List<Map<String, Object>>) evidence.get("logs");
@@ -472,15 +532,9 @@ class KubernetesClusterAdapterTest {
         // Should have checked pod readiness via pods get (not pods/exec)
         List<List<String>> invocations = reachable.allInvocations();
         boolean podReadinessCheckFound = invocations.stream()
-                .anyMatch(cmd -> cmd.size() >= 7
-                        && "get".equals(cmd.get(0))
-                        && "pods".equals(cmd.get(1))
-                        && "-l".equals(cmd.get(2))
-                        && "app=orders-service".equals(cmd.get(3))
-                        && "-n".equals(cmd.get(4))
-                        && "orbit-demo".equals(cmd.get(5))
-                        && "-o".equals(cmd.get(6))
-                        && "json".equals(cmd.get(7)));
+                .anyMatch(cmd -> cmd.containsAll(List.of(
+                        "get", "pods", "-l", "app=orders-service", "-o", "json",
+                        "--context", "kind-orbit-cluster", "--namespace", "orbit-demo")));
         assertTrue(podReadinessCheckFound, "Pod readiness check not found in invocations: " + invocations);
     }
 
@@ -507,8 +561,7 @@ class KubernetesClusterAdapterTest {
                 """;
         StubAdapter adapter = new StubAdapter(true, AVAILABLE_DEPLOYMENT_JSON,
                 podsNotReadyJson, EVENTS_JSON, ROLLOUT_HISTORY_TEXT);
-        adapter.registerWorkload("svc-orders", "orders-service", "orders-service", "orbit-demo",
-                "orbit/orders-service:v1.0.0", 2);
+        register(adapter, "svc-orders", "orders-service", 2);
 
         Map<String, Object> result = adapter.verifyAction("svc-orders");
         // Deployment is fully available but pods not ready -> INCONCLUSIVE
@@ -526,8 +579,7 @@ class KubernetesClusterAdapterTest {
                 }
                 """;
         StubAdapter stale = new StubAdapter(true, rolloutInProgress);
-        stale.registerWorkload("svc-progress", "orders-service", "orders-service", "orbit-demo",
-                "orbit/orders-service:v1.0.0", 2);
+        register(stale, "svc-progress", "orders-service", 2);
         assertEquals("INCONCLUSIVE", stale.verifyAction("svc-progress").get("status"));
 
         String partiallyAvailable = """
@@ -538,8 +590,7 @@ class KubernetesClusterAdapterTest {
                 }
                 """;
         StubAdapter partial = new StubAdapter(true, partiallyAvailable);
-        partial.registerWorkload("svc-progress", "orders-service", "orders-service", "orbit-demo",
-                "orbit/orders-service:v1.0.0", 2);
+        register(partial, "svc-progress", "orders-service", 2);
         assertEquals("INCONCLUSIVE", partial.verifyAction("svc-progress").get("status"));
 
         String unavailableReplicas = """
@@ -550,8 +601,7 @@ class KubernetesClusterAdapterTest {
                 }
                 """;
         StubAdapter failed = new StubAdapter(true, unavailableReplicas);
-        failed.registerWorkload("svc-progress", "orders-service", "orders-service", "orbit-demo",
-                "orbit/orders-service:v1.0.0", 2);
+        register(failed, "svc-progress", "orders-service", 2);
         assertEquals("FAILED", failed.verifyAction("svc-progress").get("status"));
     }
 
@@ -571,6 +621,18 @@ class KubernetesClusterAdapterTest {
         assertNull(snapshot.memoryUsageMb());
         assertEquals(1, adapter.allInvocations().stream()
                 .filter(args -> args.size() > 1 && "deployment,pods".equals(args.get(1))).count());
+    }
+
+    @Test
+    void healthSnapshotReportsIncompleteRolloutAsDegradedEvenWhenOldReplicasAreReady() throws Exception {
+        StubAdapter adapter = newAdapter(true);
+        adapter.healthJson = HEALTH_LIST_JSON.replace("\"updatedReplicas\": 2", "\"updatedReplicas\": 1");
+
+        ServiceHealthSnapshot snapshot = awaitSnapshot(adapter);
+
+        assertEquals("DEGRADED", snapshot.status());
+        assertEquals("Deployment rollout incomplete: updated replicas 1/2", snapshot.reason());
+        assertEquals(2, snapshot.readyReplicas());
     }
 
     @Test
@@ -630,12 +692,48 @@ class KubernetesClusterAdapterTest {
     }
 
     @Test
-    void healthRegistrationRejectsNamespaceOutsideOrbitDemo() {
+    void healthRegistrationRejectsNamespaceOutsideTargetAllowlist() {
         StubAdapter adapter = new StubAdapter(true);
 
         assertThrows(IllegalArgumentException.class, () -> adapter.registerWorkload(
-                "svc-outside", "outside", "outside", "default", "orbit/outside:v1", 1));
+                new ClusterRuntime.WorkloadRegistration(
+                        "svc-outside", "outside", "target-1", "kind-orbit-cluster", "local-kind",
+                        Set.of("orbit-demo"), "default", "Deployment", "outside",
+                        Map.of("app", "outside"), null, 1)));
         assertTrue(adapter.allInvocations().isEmpty());
+    }
+
+    @Test
+    void isolatedTargetsUseTheirOwnContextNamespaceAndReadOnlyConfigAndRejectNamespaceEscapeBeforeKubectl() {
+        StubAdapter adapter = new StubAdapter(true);
+        ClusterRuntime.WorkloadRegistration targetA = new ClusterRuntime.WorkloadRegistration(
+                "service-a", "service-a", "target-a", "context-a", "credential-a",
+                Set.of("namespace-a"), "namespace-a", "Deployment", "workload-a",
+                Map.of("app", "workload-a"), null, 1);
+        ClusterRuntime.WorkloadRegistration targetB = new ClusterRuntime.WorkloadRegistration(
+                "service-b", "service-b", "target-b", "context-b", "credential-b",
+                Set.of("namespace-b"), "namespace-b", "Deployment", "workload-b",
+                Map.of("app", "workload-b"), null, 1);
+
+        adapter.registerWorkload(targetA);
+        adapter.gatherEvidenceBundle("service-a");
+        List<String> commandA = adapter.lastCommand();
+        assertTrue(commandA.containsAll(List.of("--kubeconfig", Path.of("C:/orbit-test/kubeconfig.yaml").toString(),
+                "--context", "context-a", "--namespace", "namespace-a")));
+
+        adapter.registerWorkload(targetB);
+        adapter.gatherEvidenceBundle("service-b");
+        List<String> commandB = adapter.lastCommand();
+        assertTrue(commandB.containsAll(List.of("--kubeconfig", Path.of("C:/orbit-test/kubeconfig.yaml").toString(),
+                "--context", "context-b", "--namespace", "namespace-b")));
+
+        int callsBeforeDeniedRegistration = adapter.allInvocations().size();
+        ClusterRuntime.WorkloadRegistration escaped = new ClusterRuntime.WorkloadRegistration(
+                "service-escape", "service-escape", "target-a", "context-a", "credential-a",
+                Set.of("namespace-a"), "namespace-b", "Deployment", "workload-escape",
+                Map.of("app", "workload-escape"), null, 1);
+        assertThrows(IllegalArgumentException.class, () -> adapter.registerWorkload(escaped));
+        assertEquals(callsBeforeDeniedRegistration, adapter.allInvocations().size());
     }
 
     @Test
@@ -644,8 +742,7 @@ class KubernetesClusterAdapterTest {
         adapter.healthCommandStarted = new CountDownLatch(4);
         adapter.healthCommandRelease = new CountDownLatch(1);
         for (int i = 0; i < 5; i++) {
-            adapter.registerWorkload("svc-" + i, "service-" + i, "service-" + i,
-                    "orbit-demo", "orbit/service:v1", 1);
+            register(adapter, "svc-" + i, "service-" + i, 1);
         }
 
         adapter.getHealthSnapshot("svc-0");

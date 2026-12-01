@@ -36,13 +36,18 @@ public class ProjectServiceDto {
         private String id;
         private String name;
         private String namespace;
+        private String targetId;
         private String status;
-        private int cpuPercent;
-        private int memoryUsageMb;
-        private int memoryLimitMb;
-        private int restartCount;
-        private int readyReplicas;
-        private int desiredReplicas;
+        private String source;
+        private String observedAt;
+        private boolean stale;
+        private String reason;
+        private Integer cpuPercent;
+        private Integer memoryUsageMb;
+        private Integer memoryLimitMb;
+        private Integer restartCount;
+        private Integer readyReplicas;
+        private Integer desiredReplicas;
 
         public ServiceSummaryDto() {}
         public ServiceSummaryDto(String id, String name, String namespace, String status) {
@@ -70,20 +75,30 @@ public class ProjectServiceDto {
         public void setName(String name) { this.name = name; }
         public String getNamespace() { return namespace; }
         public void setNamespace(String namespace) { this.namespace = namespace; }
+        public String getTargetId() { return targetId; }
+        public void setTargetId(String targetId) { this.targetId = targetId; }
         public String getStatus() { return status; }
         public void setStatus(String status) { this.status = status; }
-        public int getCpuPercent() { return cpuPercent; }
-        public void setCpuPercent(int cpuPercent) { this.cpuPercent = cpuPercent; }
-        public int getMemoryUsageMb() { return memoryUsageMb; }
-        public void setMemoryUsageMb(int memoryUsageMb) { this.memoryUsageMb = memoryUsageMb; }
-        public int getMemoryLimitMb() { return memoryLimitMb; }
-        public void setMemoryLimitMb(int memoryLimitMb) { this.memoryLimitMb = memoryLimitMb; }
-        public int getRestartCount() { return restartCount; }
-        public void setRestartCount(int restartCount) { this.restartCount = restartCount; }
-        public int getReadyReplicas() { return readyReplicas; }
-        public void setReadyReplicas(int readyReplicas) { this.readyReplicas = readyReplicas; }
-        public int getDesiredReplicas() { return desiredReplicas; }
-        public void setDesiredReplicas(int desiredReplicas) { this.desiredReplicas = desiredReplicas; }
+        public String getSource() { return source; }
+        public void setSource(String source) { this.source = source; }
+        public String getObservedAt() { return observedAt; }
+        public void setObservedAt(String observedAt) { this.observedAt = observedAt; }
+        public boolean isStale() { return stale; }
+        public void setStale(boolean stale) { this.stale = stale; }
+        public String getReason() { return reason; }
+        public void setReason(String reason) { this.reason = reason; }
+        public Integer getCpuPercent() { return cpuPercent; }
+        public void setCpuPercent(Integer cpuPercent) { this.cpuPercent = cpuPercent; }
+        public Integer getMemoryUsageMb() { return memoryUsageMb; }
+        public void setMemoryUsageMb(Integer memoryUsageMb) { this.memoryUsageMb = memoryUsageMb; }
+        public Integer getMemoryLimitMb() { return memoryLimitMb; }
+        public void setMemoryLimitMb(Integer memoryLimitMb) { this.memoryLimitMb = memoryLimitMb; }
+        public Integer getRestartCount() { return restartCount; }
+        public void setRestartCount(Integer restartCount) { this.restartCount = restartCount; }
+        public Integer getReadyReplicas() { return readyReplicas; }
+        public void setReadyReplicas(Integer readyReplicas) { this.readyReplicas = readyReplicas; }
+        public Integer getDesiredReplicas() { return desiredReplicas; }
+        public void setDesiredReplicas(Integer desiredReplicas) { this.desiredReplicas = desiredReplicas; }
     }
 
     public static class ServiceListResponse {
@@ -181,26 +196,37 @@ public class ProjectServiceDto {
 
     public static class RegisterServiceRequest {
         private String name;
+        private String targetId;
         private String namespace;
-        private String image;
-        private int replicas = 1;
+        private String workloadName;
+        private String workloadKind = "Deployment";
+        private java.util.Map<String, String> selector;
 
         public RegisterServiceRequest() {}
-        public RegisterServiceRequest(String name, String namespace, String image, int replicas) {
+
+        public RegisterServiceRequest(String name, String targetId, String namespace,
+                                      String workloadName, String workloadKind,
+                                      java.util.Map<String, String> selector) {
             this.name = name;
+            this.targetId = targetId;
             this.namespace = namespace;
-            this.image = image;
-            this.replicas = replicas;
+            this.workloadName = workloadName;
+            this.workloadKind = workloadKind;
+            this.selector = selector;
         }
 
         public String getName() { return name; }
         public void setName(String name) { this.name = name; }
+        public String getTargetId() { return targetId; }
+        public void setTargetId(String targetId) { this.targetId = targetId; }
         public String getNamespace() { return namespace; }
         public void setNamespace(String namespace) { this.namespace = namespace; }
-        public String getImage() { return image; }
-        public void setImage(String image) { this.image = image; }
-        public int getReplicas() { return replicas; }
-        public void setReplicas(int replicas) { this.replicas = replicas; }
+        public String getWorkloadName() { return workloadName; }
+        public void setWorkloadName(String workloadName) { this.workloadName = workloadName; }
+        public String getWorkloadKind() { return workloadKind; }
+        public void setWorkloadKind(String workloadKind) { this.workloadKind = workloadKind; }
+        public java.util.Map<String, String> getSelector() { return selector; }
+        public void setSelector(java.util.Map<String, String> selector) { this.selector = selector; }
     }
 
     public static class InjectFaultRequest {

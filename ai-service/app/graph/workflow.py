@@ -13,8 +13,8 @@ from langgraph.graph import StateGraph, END
 
 from app.graph.state import DiagnosticState, AgentTraceStep, DiagnosisDetail, ActionProposal
 from app.security.sanitizer import sanitize_telemetry_value, scan_for_prompt_injection
-from app.config import OLLAMA_MODEL, OLLAMA_ENABLED
 from app.llm import run_llm_diagnosis
+from app.providers import ProviderUnavailable
 
 
 def parse_context_node(state: DiagnosticState) -> Dict[str, Any]:
@@ -204,10 +204,12 @@ def synthesize_diagnosis_node(state: DiagnosticState) -> Dict[str, Any]:
     incident = state.get("incident", {})
     service_name = incident.get("service", "target-service")
 
-    # 1. Attempt local LLM synthesis via Ollama (qwen2.5-coder:7b)
-    llm_output = None
-    if OLLAMA_ENABLED:
-        llm_output = run_llm_diagnosis(incident, evidence, anomalies)
+    # Use the configured provider; the controller fails closed if it cannot
+    # return a valid, evidence-grounded structured response.
+    llm_output = run_llm_diagnosis(incident, evidence, anomalies)
+
+    if llm_output is None:
+        raise ProviderUnavailable("The configured AI provider did not produce a valid evidence-grounded diagnosis.")
 
     if llm_output is not None:
         duration_ms = int((time.time() - start_time) * 1000)
@@ -227,7 +229,7 @@ def synthesize_diagnosis_node(state: DiagnosticState) -> Dict[str, Any]:
             "node": "synthesize_diagnosis",
             "durationMs": max(1, duration_ms),
             "summary": (
-                f"Ollama ({OLLAMA_MODEL}) synthesized {llm_output.diagnosis.category} "
+                f"{llm_output.modelUsed or 'configured provider'} synthesized {llm_output.diagnosis.category} "
                 f"({int(llm_output.diagnosis.confidence * 100)}% confidence) citing "
                 f"{len(llm_output.diagnosis.evidenceReferences)} evidence keys."
             ),
@@ -237,7 +239,7 @@ def synthesize_diagnosis_node(state: DiagnosticState) -> Dict[str, Any]:
         return {
             "diagnosis": diagnosis,
             "recommendation": recommendation,
-            "modelUsed": f"ollama/{OLLAMA_MODEL}",
+            "modelUsed": llm_output.modelUsed or "configured-provider",
             "agentTrace": traces,
         }
 
@@ -346,6 +348,8 @@ def plan_remediation_node(state: DiagnosticState) -> Dict[str, Any]:
             "recommendation": existing_rec,
             "agentTrace": traces,
         }
+
+    raise ProviderUnavailable("The AI did not return a safe structured proposal.")
 
     # Deterministic rule-based recommendation fallback
     diagnosis = state.get("diagnosis", {})

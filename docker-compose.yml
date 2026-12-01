@@ -40,15 +40,18 @@ services:
       SPRING_DATASOURCE_USERNAME: orbit_admin
       SPRING_DATASOURCE_PASSWORD: orbit_secure_dev_password
       SPRING_JPA_HIBERNATE_DDL_AUTO: update
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-k8s}
       AI_SERVICE_BASE_URL: http://ai-service:8000
       JWT_SECRET: orbit-docker-compose-jwt-signing-secret-key-2026
-      # Optional live Kubernetes mode: run with --profile k8s and mount a kubeconfig.
-      # SPRING_PROFILES_ACTIVE: k8s
+      ORBIT_KUBECONFIG_DIR: /run/orbit/kubeconfig
+      ORBIT_AUTH_PLUGIN_ALLOWLIST_JSON: ${ORBIT_AUTH_PLUGIN_ALLOWLIST_JSON:-[]}
     ports:
       - "8080:8080"
-    # Optional read-only kubeconfig mount for `@Profile("k8s")`:
+    # Credential directory is mounted read-only; target credentialRef values map
+    # only to <dir>/<credentialRef>.yaml. The host directory must be prepared by
+    # the operator and is never accepted through the API.
     volumes:
-      - ${KUBECONFIG:-~/.kube/config}:/home/orbituser/.kube/config:ro
+      - ${ORBIT_KUBECONFIG_HOST_DIR:-./infrastructure/kubeconfig}:/run/orbit/kubeconfig:ro
     networks:
       - orbit-net
 
@@ -64,9 +67,16 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
-      OLLAMA_BASE_URL: http://host.docker.internal:11434
-      OLLAMA_MODEL: qwen2.5-coder:7b
-      OLLAMA_TIMEOUT_SECONDS: "25.0"
+      AI_DEFAULT_PROVIDER: ${AI_DEFAULT_PROVIDER:-ollama}
+      OLLAMA_ENABLED: ${OLLAMA_ENABLED:-true}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:4b-q4_K_M}
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-16384}
+      OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-90.0}
+      OPENAI_COMPATIBLE_BASE_URL: ${OPENAI_COMPATIBLE_BASE_URL:-}
+      OPENAI_COMPATIBLE_MODEL: ${OPENAI_COMPATIBLE_MODEL:-}
+      OPENAI_COMPATIBLE_API_KEY: ${OPENAI_COMPATIBLE_API_KEY:-}
+      OPENAI_COMPATIBLE_TIMEOUT_SECONDS: ${OPENAI_COMPATIBLE_TIMEOUT_SECONDS:-30.0}
     ports:
       - "8000:8000"
     networks:
