@@ -1142,6 +1142,30 @@ a:hover {
     var(--bg);
 }
 
+.login-landing-shell {
+  width: 100%;
+  max-width: 1180px;
+  display: grid;
+  grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
+  gap: 28px;
+  align-items: center;
+}
+
+.login-insights {
+  min-width: 0;
+}
+
+@media (max-width: 960px) {
+  .login-landing-shell {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+
+  .login-insights {
+    width: 100%;
+  }
+}
+
 .login-card {
   width: 380px;
   max-width: 100%;

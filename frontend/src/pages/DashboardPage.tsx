@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Badge } from '../components/Badge'
 import { Button } from '../components/Button'
 import { Card } from '../components/Card'
@@ -7,6 +7,7 @@ import { EmptyState } from '../components/EmptyState'
 import { ErrorState } from '../components/ErrorState'
 import { LiveTelemetryPill } from '../components/LiveTelemetryPill'
 import { LoadingState } from '../components/LoadingState'
+import MagicBento, { type MagicBentoItem } from '../components/MagicBento'
 import { UtilizationBar } from '../components/UtilizationBar'
 import { NewIncidentModal } from '../components/incident/NewIncidentModal'
 import { RegisterServiceModal } from '../components/service/RegisterServiceModal'
@@ -15,6 +16,7 @@ import { useAsyncData } from '../hooks/useAsyncData'
 import { useLiveTelemetry } from '../hooks/useLiveTelemetry'
 import { api } from '../services/api'
 import type { Approval, Incident, IncidentSummary, ServiceSummary } from '../services/api/types'
+import { useTheme } from '../theme/useTheme'
 import { formatDateTime } from '../utils/format'
 import { statusTone } from '../utils/status'
 import { actionLabel, currentStageName, isTerminal, verificationLabel } from '../utils/workflow'
@@ -81,6 +83,8 @@ async function loadDashboard(): Promise<DashboardData> {
 /** UI §5 — counts, service health, active incident, recent actions/outcomes. */
 export default function DashboardPage() {
   const { data, error, loading, reload } = useAsyncData(loadDashboard, 'dashboard')
+  const { theme } = useTheme()
+  const navigate = useNavigate()
   const [showNewModal, setShowNewModal] = useState(false)
   const [showRegisterModal, setShowRegisterModal] = useState(false)
   const [liveServices, setLiveServices] = useState<ServiceSummary[] | null>(null)
@@ -107,6 +111,61 @@ export default function DashboardPage() {
   const degraded = services.filter((service) => service.status === 'DEGRADED').length
   const unhealthy = services.filter((service) => service.status === 'UNHEALTHY').length
   const focus = active[0]
+
+  const bentoItems: MagicBentoItem[] = [
+    {
+      id: 'telemetry',
+      label: 'Telemetry',
+      title: 'Evidence Stream',
+      description: `${services.length} registered workloads with current health evidence`,
+      visual: 'analytics',
+      onClick: () => navigate('/services'),
+    },
+    {
+      id: 'slo',
+      label: 'Health',
+      title: 'Cluster SLO',
+      description: `${healthy} healthy, ${degraded} degraded, ${unhealthy} unhealthy services`,
+      visual: 'dashboard',
+      onClick: () => navigate('/services'),
+    },
+    {
+      id: 'evidence',
+      label: 'Reasoning',
+      title: 'Evidence-Grounded AI',
+      description: `${active.length} active incident${active.length === 1 ? '' : 's'} with sandboxed diagnostics`,
+      visual: 'collaboration',
+      colSpan: 2,
+      rowSpan: 2,
+      onClick: () => navigate('/incidents'),
+    },
+    {
+      id: 'closed-loop',
+      label: 'Control Loop',
+      title: '5-Layer Remediation',
+      description: 'Intent → Evidence → Reasoning → Control → Verification',
+      visual: 'automation',
+      colSpan: 2,
+      rowSpan: 2,
+      onClick: () => navigate(focus ? `/incidents/${focus.id}` : '/incidents'),
+    },
+    {
+      id: 'evaluation',
+      label: 'Benchmark',
+      title: 'Evaluation Lab',
+      description: `${recentVerifications.length} recent verification outcomes in Evaluation Lab`,
+      visual: 'integration',
+      onClick: () => navigate('/evaluation'),
+    },
+    {
+      id: 'policy',
+      label: 'Safety',
+      title: 'Fail-Closed Gate',
+      description: `${approvals.length} pending human approval${approvals.length === 1 ? '' : 's'} · 3 allow-listed tools`,
+      visual: 'security',
+      onClick: () => navigate('/incidents'),
+    },
+  ]
 
   return (
     <div className="page stack">
@@ -280,6 +339,22 @@ export default function DashboardPage() {
           )}
         </Card>
       </div>
+
+      <Card title="Operational Insights">
+        <MagicBento
+          items={bentoItems}
+          columns={4}
+          rowHeight={200}
+          gap={12}
+          radius={20}
+          theme={theme}
+          glowColor="#38bdf8"
+          enableBorderGlow={true}
+          enableSpotlight={true}
+          spotlightRadius={300}
+          clickEffect={true}
+        />
+      </Card>
 
       <Card title="Workflow">
         <WorkflowLegend />

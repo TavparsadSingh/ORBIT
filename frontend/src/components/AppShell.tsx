@@ -1,18 +1,33 @@
 import { useState } from 'react'
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth'
 import { env } from '../config/env'
 import { Button } from './Button'
+import GooeyNav, { type GooeyNavItem } from './GooeyNav'
 import { NoticeBar } from './NoticeBar'
 import { resetDemoState } from '../services/mock/mockApi'
 import { RotateCredentialsModal } from './auth/RotateCredentialsModal'
 import { useTheme } from '../theme/useTheme'
 
+const NAV_ITEMS: GooeyNavItem[] = [
+  { label: 'Dashboard', href: '/dashboard' },
+  { label: 'Services', href: '/services' },
+  { label: 'Incidents', href: '/incidents' },
+  { label: 'Evaluation Lab', href: '/evaluation' },
+]
+
+function resolveNavIndex(pathname: string): number {
+  const idx = NAV_ITEMS.findIndex((item) => item.href && (pathname === item.href || pathname.startsWith(`${item.href}/`)))
+  return idx >= 0 ? idx : 0
+}
+
 export function AppShell() {
   const { user, logout } = useAuth()
   const { theme, toggleTheme } = useTheme()
+  const location = useLocation()
   const navigate = useNavigate()
   const [resetNotice, setResetNotice] = useState<string | null>(null)
+  const activeNavIndex = resolveNavIndex(location.pathname)
 
   const handleLogout = () => {
     logout()
@@ -35,20 +50,26 @@ export function AppShell() {
           <span className="brand-name">ORBIT</span>
           <span className="brand-sub">Agentic DevOps</span>
         </div>
-        <nav className="mainnav" aria-label="Main navigation">
-          <NavLink to="/dashboard" className={({ isActive }) => (isActive ? 'navlink navlink-active' : 'navlink')}>
-            Dashboard
-          </NavLink>
-          <NavLink to="/services" className={({ isActive }) => (isActive ? 'navlink navlink-active' : 'navlink')}>
-            Services
-          </NavLink>
-          <NavLink to="/incidents" className={({ isActive }) => (isActive ? 'navlink navlink-active' : 'navlink')}>
-            Incidents
-          </NavLink>
-          <NavLink to="/evaluation" className={({ isActive }) => (isActive ? 'navlink navlink-active' : 'navlink')}>
-            Evaluation Lab
-          </NavLink>
-        </nav>
+        <div className="mainnav">
+          <GooeyNav
+            items={NAV_ITEMS}
+            activeIndex={activeNavIndex}
+            theme={theme}
+            size="sm"
+            frame={true}
+            particleCount={15}
+            spread={56}
+            animationTime={600}
+            timeVariance={300}
+            gooeyness={0.5}
+            wobble={0.5}
+            hoverEffect={true}
+            aria-label="Main navigation"
+            onChange={(_index, item) => {
+              if (item.href) navigate(item.href)
+            }}
+          />
+        </div>
         <div className="topbar-right">
           <button
             type="button"

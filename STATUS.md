@@ -130,6 +130,11 @@ All decisions are frozen in `docs/DECISION_LOG.md`. Key highlights:
 
 ## Last Updated
 
+- 2026-11-28 — Frontend UI Upgrades (`GooeyNav`, `MagicBento`, `TechText`):
+  - Added React Bits `GooeyNav` (`frontend/src/components/GooeyNav.tsx`, `GooeyNav.css`) in `AppShell.tsx` for primary route navigation (`Dashboard`, `Services`, `Incidents`, `Evaluation Lab`), synced to `useLocation().pathname` and `useTheme()`.
+  - Added React Bits `MagicBento` (`frontend/src/components/MagicBento.tsx`, `MagicBento.css`) with `@hugeicons/react` + `@hugeicons/core-free-icons`, integrated into `DashboardPage.tsx` (Operational Insights) and `LoginPage.tsx` (landing insights showcase).
+  - Added React Bits `TechText` (`frontend/src/components/TechText.tsx`, `TechText.css`) rendering the interactive `ORBIT` wordmark in `LoginPage.tsx`.
+  - Verified: 124/124 Vitest passing, `oxlint` 0 warnings/errors, `npm run build` clean.
 - 2026-11-18 — Phase 3 Final Integration, Pluggable K8s Adapter, Evaluation Lab & Demo Readiness (`feat(phase-3)`):
   - **Workstream 3A (Hygiene & docs)**: working tree reconciled; single unified Phase 1+2+3 snapshot in `STATUS.md`; new `PHASE_3_FINAL_CHECKLIST.md`.
   - **Workstream 3B (Pluggable runtime)**: extracted `ClusterRuntime`; `ClusterRuntimeService` is `@Primary @Profile("!k8s")`; new `KubernetesClusterAdapter` (`@Profile("k8s")`) performs bounded, namespace-scoped, allow-listed `kubectl` operations (restart/rollback/scale 1–5) with 8 s timeout, no shell, fail-closed `503 KUBERNETES_UNAVAILABLE` and `INCONCLUSIVE` verification. Unit-tested through a stubbed `kubectl` seam (7 tests).
