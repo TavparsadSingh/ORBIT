@@ -159,6 +159,10 @@ public class ActionTransitionService {
     public TransitionOutcome markExecutionUncertain(ActionEntity action) {
         ActionEntity storedAction = actionRepository.findById(action.getId()).orElse(null);
         if (storedAction == null) return failure("NOT_FOUND", "Action not found.", HttpStatus.NOT_FOUND);
+        if (!"EXECUTING".equalsIgnoreCase(storedAction.getStatus())) {
+            return failure("ACTION_EXECUTION_NOT_CLAIMED",
+                    "Only a claimed action can be marked uncertain.", HttpStatus.CONFLICT);
+        }
         IncidentEntity incident = incidentRepository.findById(storedAction.getIncidentId()).orElse(null);
         if (incident == null) return failure("NOT_FOUND", "Incident not found.", HttpStatus.NOT_FOUND);
         storedAction.setStatus("INCONCLUSIVE");
@@ -177,6 +181,10 @@ public class ActionTransitionService {
     public TransitionOutcome markExecuted(ActionEntity action, UserEntity user) {
         ActionEntity storedAction = actionRepository.findById(action.getId()).orElse(null);
         if (storedAction == null) return failure("NOT_FOUND", "Action not found.", HttpStatus.NOT_FOUND);
+        if (!"EXECUTING".equalsIgnoreCase(storedAction.getStatus())) {
+            return failure("ACTION_EXECUTION_NOT_CLAIMED",
+                    "Only a claimed action can be marked executed.", HttpStatus.CONFLICT);
+        }
         IncidentEntity incident = incidentRepository.findById(storedAction.getIncidentId()).orElse(null);
         if (incident == null) return failure("NOT_FOUND", "Incident not found.", HttpStatus.NOT_FOUND);
         storedAction.setStatus("EXECUTED");
@@ -187,6 +195,28 @@ public class ActionTransitionService {
         incidentRepository.save(incident);
         saveAudit(incident, storedAction, user, "ACTION_EXECUTED", "controlled_action_applied", FINGERPRINT_VERSION);
         return success(null, storedAction, incident);
+    }
+
+    /** Atomically consumes a single approved action before any external runtime call. */
+    @Transactional
+    public TransitionOutcome claimExecution(UUID actionId, UserEntity user) {
+        int claimed = actionRepository.claimStatus(actionId, "APPROVED", "EXECUTING");
+        if (claimed != 1) {
+            return failure("ACTION_ALREADY_CLAIMED",
+                    "This approved action has already been claimed or is no longer executable.",
+                    HttpStatus.CONFLICT);
+        }
+
+        ActionEntity action = actionRepository.findById(actionId)
+                .orElseThrow(() -> new IllegalStateException("Claimed action could not be reloaded"));
+        IncidentEntity incident = incidentRepository.findById(action.getIncidentId())
+                .orElseThrow(() -> new IllegalStateException("Claimed action incident could not be reloaded"));
+        incident.setStatus("EXECUTING");
+        incident.setUpdatedAt(LocalDateTime.now());
+        incidentRepository.save(incident);
+        saveAudit(incident, action, user, "ACTION_EXECUTION_STARTED",
+                "approved_action_claimed", FINGERPRINT_VERSION);
+        return success(null, action, incident);
     }
 
     public boolean fingerprintMatches(ApprovalEntity approval, ActionEntity action, ServiceEntity service) {

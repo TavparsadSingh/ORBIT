@@ -5,6 +5,8 @@ import { Card } from '../components/Card'
 import { ErrorState } from '../components/ErrorState'
 import { LoadingState } from '../components/LoadingState'
 import { NoticeBar } from '../components/NoticeBar'
+import { useToast } from '../components/toast/useToast'
+import { PageTransition } from '../components/ui/PageTransition'
 import { useAsyncData } from '../hooks/useAsyncData'
 import { api } from '../services/api'
 import type {
@@ -89,6 +91,7 @@ function scenarioCell(breakdown: ScenarioEvaluationBreakdown, system: string) {
  */
 export default function EvaluationPage() {
   const { data, error, loading, reload } = useAsyncData(() => api.getEvaluationResults(), 'evaluation')
+  const toast = useToast()
   const [freshResults, setFreshResults] = useState<EvaluationResults | null>(null)
   const [running, setRunning] = useState(false)
   const [runError, setRunError] = useState<string | null>(null)
@@ -103,11 +106,13 @@ export default function EvaluationPage() {
     try {
       const fresh = await api.runEvaluationBenchmark()
       setFreshResults(fresh)
-      setRunNotice(
-        `Live benchmark complete — ${fresh.metadata.total_evaluated_trials ?? 150} trials across 3 systems. Timestamp updated.`,
-      )
+      const msg = `Live benchmark complete — ${fresh.metadata.total_evaluated_trials ?? 150} trials across 3 systems.`
+      setRunNotice(`${msg} Timestamp updated.`)
+      toast.success({ id: 'eval-run-ok', title: 'Benchmark Complete', message: msg })
     } catch (reason) {
-      setRunError(reason instanceof Error ? reason.message : String(reason))
+      const msg = reason instanceof Error ? reason.message : String(reason)
+      setRunError(msg)
+      toast.error({ id: 'eval-run-err', title: 'Benchmark Failed', message: msg })
     } finally {
       setRunning(false)
     }
@@ -124,7 +129,7 @@ export default function EvaluationPage() {
   const totalTrials = results.metadata.total_evaluated_trials ?? 150
 
   return (
-    <div className="page stack">
+    <PageTransition>
       <div className="page-head page-head-row">
         <div>
           <h1>Evaluation Lab</h1>
@@ -288,6 +293,6 @@ export default function EvaluationPage() {
           every number above is produced by <code>tests/evaluation/run_benchmark.py</code>, not hand-written.
         </p>
       </Card>
-    </div>
+    </PageTransition>
   )
 }

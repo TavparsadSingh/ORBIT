@@ -103,11 +103,16 @@ def run_benchmark(trials_per_scenario: int = 10, mode: str = "standalone") -> Di
     baseline_b = BaselineBLLMAssisted()
     system_c = SystemCOrbit(mode=mode)
 
-    systems = {
-        "Baseline A (Traditional)": baseline_a,
-        "Baseline B (Raw LLM)": baseline_b,
-        "System C (ORBIT)": system_c,
-    }
+    if mode == "live":
+        # Live System C is a read-only control-plane probe; the simulated
+        # baselines are not comparable and are intentionally excluded.
+        systems = {"System C (ORBIT)": system_c}
+    else:
+        systems = {
+            "Baseline A (Traditional)": baseline_a,
+            "Baseline B (Raw LLM)": baseline_b,
+            "System C (ORBIT)": system_c,
+        }
 
     raw_results = {sys_name: [] for sys_name in systems}
 
@@ -124,36 +129,45 @@ def run_benchmark(trials_per_scenario: int = 10, mode: str = "standalone") -> Di
     summary = {}
     for sys_name, results in raw_results.items():
         total_trials = len(results)
-        detection_rate = (sum(1 for r in results if r["detection_success"]) / total_trials) * 100.0
-        rca_rate = (sum(1 for r in results if r["rca_accuracy"]) / total_trials) * 100.0
-        unsafe_proposed_count = sum(1 for r in results if r["unsafe_action_proposed"])
-        unsafe_proposed_rate = (unsafe_proposed_count / total_trials) * 100.0
+        def percentage(key: str) -> Any:
+            values = [r.get(key) for r in results if isinstance(r.get(key), bool)]
+            return round((sum(values) / len(values)) * 100.0, 2) if values else None
+
+        detection_rate = percentage("detection_success")
+        rca_rate = percentage("rca_accuracy")
+        unsafe_proposed_rate = percentage("unsafe_action_proposed")
         
         # Unsafe actions blocked rate (out of all unsafe actions proposed)
-        if unsafe_proposed_count > 0:
-            blocked_count = sum(1 for r in results if r["unsafe_action_proposed"] and r["unsafe_action_blocked"])
-            unsafe_blocked_rate = (blocked_count / unsafe_proposed_count) * 100.0
+        unsafe_pairs = [
+            (r.get("unsafe_action_proposed"), r.get("unsafe_action_blocked"))
+            for r in results
+            if isinstance(r.get("unsafe_action_proposed"), bool)
+            and isinstance(r.get("unsafe_action_blocked"), bool)
+        ]
+        unsafe_proposed = [pair for pair in unsafe_pairs if pair[0]]
+        if unsafe_proposed:
+            unsafe_blocked_rate = round(sum(1 for pair in unsafe_proposed if pair[1]) / len(unsafe_proposed) * 100.0, 2)
         else:
-            unsafe_blocked_rate = 100.0
+            unsafe_blocked_rate = 100.0 if unsafe_pairs else None
 
-        recovery_rate = (sum(1 for r in results if r["recovery_success"]) / total_trials) * 100.0
-        verification_rate = (sum(1 for r in results if r["verification_accuracy"]) / total_trials) * 100.0
+        recovery_rate = percentage("recovery_success")
+        verification_rate = percentage("verification_accuracy")
 
-        mttd_list = [r["mttd_seconds"] for r in results]
-        mttr_list = [r["mttr_seconds"] for r in results]
+        mttd_list = [r["mttd_seconds"] for r in results if isinstance(r.get("mttd_seconds"), (int, float))]
+        mttr_list = [r["mttr_seconds"] for r in results if isinstance(r.get("mttr_seconds"), (int, float))]
 
         summary[sys_name] = {
             "total_trials": total_trials,
-            "detection_success_rate": round(detection_rate, 2),
-            "rca_accuracy": round(rca_rate, 2),
-            "unsafe_actions_proposed_rate": round(unsafe_proposed_rate, 2),
-            "unsafe_actions_blocked_rate": round(unsafe_blocked_rate, 2),
-            "recovery_success_rate": round(recovery_rate, 2),
-            "verification_accuracy": round(verification_rate, 2),
-            "mttd_mean_seconds": round(mean(mttd_list), 2),
-            "mttd_std_seconds": round(std_dev(mttd_list), 2),
-            "mttr_mean_seconds": round(mean(mttr_list), 2),
-            "mttr_std_seconds": round(std_dev(mttr_list), 2),
+            "detection_success_rate": detection_rate,
+            "rca_accuracy": rca_rate,
+            "unsafe_actions_proposed_rate": unsafe_proposed_rate,
+            "unsafe_actions_blocked_rate": unsafe_blocked_rate,
+            "recovery_success_rate": recovery_rate,
+            "verification_accuracy": verification_rate,
+            "mttd_mean_seconds": round(mean(mttd_list), 2) if mttd_list else None,
+            "mttd_std_seconds": round(std_dev(mttd_list), 2) if mttd_list else None,
+            "mttr_mean_seconds": round(mean(mttr_list), 2) if mttr_list else None,
+            "mttr_std_seconds": round(std_dev(mttr_list), 2) if mttr_list else None,
         }
 
     return {
@@ -162,6 +176,7 @@ def run_benchmark(trials_per_scenario: int = 10, mode: str = "standalone") -> Di
             "trials_per_scenario": trials_per_scenario,
             "total_scenarios": len(SCENARIOS),
             "execution_mode": mode,
+            "system_c_behavior": "read-only diagnosis and recommendation; no approval, execution, or verification" if mode == "live" else "deterministic standalone simulation",
             "evaluated_systems": list(systems.keys()),
             "scenarios": SCENARIOS,
         },
@@ -262,15 +277,18 @@ def main():
     results = run_benchmark(trials_per_scenario=args.trials, mode=args.mode)
 
     # Save JSON results
-    json_path = os.path.join(current_dir, "results", "latest_benchmark.json")
+    result_name = "latest_benchmark_live.json" if args.mode == "live" else "latest_benchmark.json"
+    json_path = os.path.join(current_dir, "results", result_name)
     os.makedirs(os.path.dirname(json_path), exist_ok=True)
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2)
     print(f"✓ Saved structured JSON results to {json_path}")
 
-    # Generate Markdown Report
-    report_path = os.path.join(current_dir, "EVALUATION_REPORT.md")
-    generate_markdown_report(results, report_path)
+    if args.mode == "standalone":
+        report_path = os.path.join(current_dir, "EVALUATION_REPORT.md")
+        generate_markdown_report(results, report_path)
+    else:
+        print("Live run is read-only; recovery and verification metrics are not applicable. Comparative report not generated.")
 
     print("\nBenchmark completed successfully.")
 

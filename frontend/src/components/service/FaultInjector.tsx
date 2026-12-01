@@ -4,6 +4,7 @@ import { api } from '../../services/api'
 import type { FaultType } from '../../services/api/types'
 import { Button } from '../Button'
 import { NoticeBar } from '../NoticeBar'
+import { useToast } from '../toast/useToast'
 
 interface Props {
   serviceId: string
@@ -13,6 +14,7 @@ interface Props {
 
 export function FaultInjector({ serviceId, serviceName, onFaultInjected }: Props) {
   const navigate = useNavigate()
+  const toast = useToast()
   const [selectedFault, setSelectedFault] = useState('CRASH_LOOP_BACKOFF')
   const [loading, setLoading] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -23,7 +25,9 @@ export function FaultInjector({ serviceId, serviceName, onFaultInjected }: Props
 
     try {
       const data = await api.injectFault(serviceId, { faultType: selectedFault as FaultType })
-      setNotice(`Fault injected into ${serviceName}! Incident ${data.incidentNumber} created.`)
+      const msg = `Fault injected into ${serviceName}! Incident ${data.incidentNumber} created.`
+      setNotice(msg)
+      toast.warning({ id: `fault-${serviceId}`, title: 'Fault Injected', message: msg })
       if (onFaultInjected) onFaultInjected()
 
       // Give operator a button to jump directly to incident investigation
@@ -31,7 +35,9 @@ export function FaultInjector({ serviceId, serviceName, onFaultInjected }: Props
         navigate(`/incidents/${data.incidentNumber || data.incidentId}`)
       }, 1200)
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Fault injection failed')
+      const errMsg = err instanceof Error ? err.message : 'Fault injection failed'
+      setNotice(errMsg)
+      toast.error({ id: `fault-err-${serviceId}`, title: 'Fault Injection Failed', message: errMsg })
     } finally {
       setLoading(false)
     }

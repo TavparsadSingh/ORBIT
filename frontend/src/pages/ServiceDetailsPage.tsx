@@ -8,13 +8,12 @@ import { ErrorState } from '../components/ErrorState'
 import { LoadingState } from '../components/LoadingState'
 import { NoticeBar } from '../components/NoticeBar'
 import { UtilizationBar } from '../components/UtilizationBar'
-import { FaultInjector } from '../components/service/FaultInjector'
 import { useAsyncData } from '../hooks/useAsyncData'
 import { api } from '../services/api'
 import type { IncidentSummary, ServiceDetails } from '../services/api/types'
 import { formatDateTime } from '../utils/format'
 import { statusTone } from '../utils/status'
-import { isTerminal } from '../utils/workflow'
+import { isTerminal, isMockMode } from '../utils/workflow'
 
 interface ServiceDetailsData {
   projectId: string | null
@@ -45,7 +44,9 @@ export default function ServiceDetailsPage() {
 
   const { service, incidents, projectId } = data
   const active = incidents.find((incident) => !isTerminal(incident.status))
-  const canInvestigate = service.status !== 'HEALTHY'
+  // Investigation is offered only for registered workloads with fresh Kubernetes evidence.
+  const hasFreshK8sEvidence = !service.stale && service.observedAt !== null
+  const canInvestigate = service.status !== 'HEALTHY' && hasFreshK8sEvidence
 
   const investigate = async () => {
     if (!projectId) return
@@ -162,7 +163,7 @@ export default function ServiceDetailsPage() {
         </div>
       </Card>
 
-      <FaultInjector serviceId={service.id} serviceName={service.name} onFaultInjected={reload} />
+      {isMockMode() && <FaultInjector serviceId={service.id} serviceName={service.name} onFaultInjected={reload} />}
 
       <Card title="Related incidents">
         {incidents.length === 0 ? (

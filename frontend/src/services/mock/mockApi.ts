@@ -729,6 +729,11 @@ export const mockApi: OrbitApi = {
     return { events }
   },
 
+  async getHealth() {
+    await delay(READ_DELAY)
+    return { status: 'UP' }
+  },
+
   async getEvaluationResults() {
     requireSession()
     await delay(READ_DELAY)

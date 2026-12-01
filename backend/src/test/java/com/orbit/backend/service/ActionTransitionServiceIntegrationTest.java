@@ -11,6 +11,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import jakarta.persistence.EntityManager;
 
 import java.math.BigDecimal;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -28,7 +32,7 @@ class ActionTransitionServiceIntegrationTest {
     @SpyBean ActionRepository actionRepository;
     @Autowired ApprovalRepository approvalRepository;
     @Autowired UserRepository userRepository;
-    @Autowired AuditLogRepository auditLogRepository;
+    @SpyBean AuditLogRepository auditLogRepository;
     @Autowired EntityManager entityManager;
 
     private ServiceEntity service;
@@ -139,5 +143,103 @@ class ActionTransitionServiceIntegrationTest {
         assertEquals("PENDING_APPROVAL", savedAction.getStatus());
         assertEquals("PENDING_APPROVAL", savedIncident.getStatus());
         assertTrue(auditLogRepository.findByIncidentIdOrderByCreatedAtAsc(incident.getId()).isEmpty());
+    }
+
+    @Test
+    void concurrentExecutionClaimsHaveSingleWinnerAndSingleStartAudit() throws Exception {
+        assertTrue(transitions.decideApproval(approval.getId(), operator, true, "reviewed").succeeded());
+
+        ExecutorService callers = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<ActionTransitionService.TransitionOutcome> first = callers.submit(() -> {
+                ready.countDown();
+                start.await();
+                return transitions.claimExecution(action.getId(), operator);
+            });
+            Future<ActionTransitionService.TransitionOutcome> second = callers.submit(() -> {
+                ready.countDown();
+                start.await();
+                return transitions.claimExecution(action.getId(), operator);
+            });
+
+            assertTrue(ready.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            start.countDown();
+            ActionTransitionService.TransitionOutcome firstResult = first.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            ActionTransitionService.TransitionOutcome secondResult = second.get(10, java.util.concurrent.TimeUnit.SECONDS);
+
+            assertNotEquals(firstResult.succeeded(), secondResult.succeeded());
+            ActionTransitionService.TransitionOutcome rejected = firstResult.succeeded() ? secondResult : firstResult;
+            assertEquals("ACTION_ALREADY_CLAIMED", rejected.errorCode());
+        } finally {
+            callers.shutdownNow();
+        }
+
+        entityManager.clear();
+        assertEquals("EXECUTING", actionRepository.findById(action.getId()).orElseThrow().getStatus());
+        assertEquals("EXECUTING", incidentRepository.findById(incident.getId()).orElseThrow().getStatus());
+        assertEquals(1, auditLogRepository.findByIncidentIdOrderByCreatedAtAsc(incident.getId()).stream()
+                .filter(audit -> "ACTION_EXECUTION_STARTED".equals(audit.getEventType())).count());
+
+        ActionTransitionService.TransitionOutcome replay = transitions.claimExecution(action.getId(), operator);
+        assertEquals("ACTION_ALREADY_CLAIMED", replay.errorCode());
+    }
+
+    @Test
+    void executionClaimRollsBackWhenStartAuditCannotPersist() {
+        assertTrue(transitions.decideApproval(approval.getId(), operator, true, "reviewed").succeeded());
+        doThrow(new IllegalStateException("injected audit failure"))
+                .when(auditLogRepository).save(any(AuditLogEntity.class));
+
+        assertThrows(RuntimeException.class, () -> transitions.claimExecution(action.getId(), operator));
+
+        entityManager.clear();
+        assertEquals("APPROVED", actionRepository.findById(action.getId()).orElseThrow().getStatus());
+        assertEquals("APPROVED", incidentRepository.findById(incident.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void executionCanOnlyCompleteAfterSuccessfulClaim() {
+        assertTrue(transitions.decideApproval(approval.getId(), operator, true, "reviewed").succeeded());
+
+        assertEquals("ACTION_EXECUTION_NOT_CLAIMED", transitions.markExecuted(action, operator).errorCode());
+        assertEquals("ACTION_EXECUTION_NOT_CLAIMED", transitions.markExecutionUncertain(action).errorCode());
+        assertEquals("APPROVED", actionRepository.findById(action.getId()).orElseThrow().getStatus());
+
+        assertTrue(transitions.claimExecution(action.getId(), operator).succeeded());
+        assertTrue(transitions.markExecuted(action, operator).succeeded());
+        assertEquals("EXECUTED", actionRepository.findById(action.getId()).orElseThrow().getStatus());
+        assertEquals("EXECUTED", incidentRepository.findById(incident.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void completionPersistenceFailureLeavesActionClaimedAndNonRetryable() {
+        assertTrue(transitions.decideApproval(approval.getId(), operator, true, "reviewed").succeeded());
+        assertTrue(transitions.claimExecution(action.getId(), operator).succeeded());
+        doThrow(new IllegalStateException("injected completion persistence failure"))
+                .when(actionRepository).save(any(ActionEntity.class));
+
+        assertThrows(RuntimeException.class, () -> transitions.markExecuted(action, operator));
+
+        entityManager.clear();
+        assertEquals("EXECUTING", actionRepository.findById(action.getId()).orElseThrow().getStatus());
+        assertEquals("EXECUTING", incidentRepository.findById(incident.getId()).orElseThrow().getStatus());
+        assertEquals("ACTION_ALREADY_CLAIMED", transitions.claimExecution(action.getId(), operator).errorCode());
+        assertEquals(0, auditLogRepository.findByIncidentIdOrderByCreatedAtAsc(incident.getId()).stream()
+                .filter(audit -> "ACTION_EXECUTED".equals(audit.getEventType())).count());
+    }
+
+    @Test
+    void runtimeFailureTransitionMakesClaimNonRetryable() {
+        assertTrue(transitions.decideApproval(approval.getId(), operator, true, "reviewed").succeeded());
+        assertTrue(transitions.claimExecution(action.getId(), operator).succeeded());
+
+        ActionTransitionService.TransitionOutcome uncertain = transitions.markExecutionUncertain(action);
+
+        assertEquals("ACTION_EXECUTION_UNCERTAIN", uncertain.errorCode());
+        assertEquals("INCONCLUSIVE", actionRepository.findById(action.getId()).orElseThrow().getStatus());
+        assertEquals("INCONCLUSIVE", incidentRepository.findById(incident.getId()).orElseThrow().getStatus());
+        assertEquals("ACTION_ALREADY_CLAIMED", transitions.claimExecution(action.getId(), operator).errorCode());
     }
 }

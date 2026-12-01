@@ -630,12 +630,24 @@ class KubernetesClusterAdapterTest {
     }
 
     @Test
-    void healthRegistrationRejectsNamespaceOutsideOrbitDemo() {
+    void healthRegistrationAcceptsAnyValidNamespace() {
         StubAdapter adapter = new StubAdapter(true);
 
-        assertThrows(IllegalArgumentException.class, () -> adapter.registerWorkload(
-                "svc-outside", "outside", "outside", "default", "orbit/outside:v1", 1));
-        assertTrue(adapter.allInvocations().isEmpty());
+        // Should not throw - adapter now accepts any valid Kubernetes namespace
+        adapter.registerWorkload("svc-outside", "outside", "outside", "default", "orbit/outside:v1", 1);
+        adapter.registerWorkload("svc-production", "production", "production", "production", "orbit/prod:v1", 1);
+        adapter.registerWorkload("svc-staging", "staging", "staging", "staging", "orbit/staging:v1", 1);
+
+        ClusterRuntimeService.ClusterWorkload w1 = adapter.getWorkload("svc-outside");
+        ClusterRuntimeService.ClusterWorkload w2 = adapter.getWorkload("svc-production");
+        ClusterRuntimeService.ClusterWorkload w3 = adapter.getWorkload("svc-staging");
+
+        assertNotNull(w1);
+        assertNotNull(w2);
+        assertNotNull(w3);
+        assertEquals("default", w1.getNamespace());
+        assertEquals("production", w2.getNamespace());
+        assertEquals("staging", w3.getNamespace());
     }
 
     @Test

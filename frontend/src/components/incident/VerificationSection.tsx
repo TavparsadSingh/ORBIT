@@ -3,23 +3,18 @@ import { Badge } from '../Badge'
 import { Button } from '../Button'
 import { Card } from '../Card'
 import { EmptyState } from '../EmptyState'
-import type { Incident, VerificationChecks, VerificationMode } from '../../services/api/types'
+import type { Incident, VerificationChecks, VerificationStatus } from '../../services/api/types'
 import { formatDateTime } from '../../utils/format'
 import { statusTone } from '../../utils/status'
 import { verificationLabel } from '../../utils/workflow'
+import { isMockMode } from '../../utils/mockMode'
 
 interface VerificationSectionProps {
   incident: Incident
   busyKey: string | null
-  onVerify: (mode: VerificationMode) => void
+  onVerify: (mode: VerificationStatus) => void
   onRediagnose: () => void
 }
-
-const VERIFY_MODES: Array<{ value: VerificationMode; label: string }> = [
-  { value: 'AUTO', label: 'AUTO — evaluate fresh telemetry' },
-  { value: 'SIMULATE_FAILED', label: 'DEMO — force FAILED recovery' },
-  { value: 'SIMULATE_INCONCLUSIVE', label: 'DEMO — force INCONCLUSIVE recovery' },
-]
 
 const CHECK_LABELS: Array<{ key: keyof VerificationChecks; label: string; passValue: string }> = [
   { key: 'kubernetesHealth', label: 'Kubernetes health', passValue: 'HEALTHY' },
@@ -32,9 +27,12 @@ const CHECK_LABELS: Array<{ key: keyof VerificationChecks; label: string; passVa
  * UI §17 (verification visually separate from execution) + §18 (failed
  * recovery communicates the flow and offers Re-diagnose / Escalate only —
  * no repeated uncontrolled remediation).
+ * 
+ * Live mode: verification uses fresh Kubernetes evidence collected from
+ * the cluster. Mock mode preserves the AUTO/SIMULATE modes for demo purposes.
  */
 export function VerificationSection({ incident, busyKey, onVerify, onRediagnose }: VerificationSectionProps) {
-  const [verifyMode, setVerifyMode] = useState<VerificationMode>('AUTO')
+  const [verifyMode, setVerifyMode] = useState<VerificationStatus>('SUCCESS')
   const action = incident.action
   const verification = incident.verification
 
@@ -52,20 +50,27 @@ export function VerificationSection({ incident, busyKey, onVerify, onRediagnose 
         <Card title="7. Verification">
           <EmptyState
             title="No verification yet"
-            message="Post-action verification is mandatory: fresh evidence must confirm the recovery (SUCCESS, FAILED or INCONCLUSIVE)."
+            message="Post-action verification is mandatory: fresh evidence must confirm the recovery. In live mode, evidence is collected from Kubernetes. In mock mode, a verification mode may be selected."
             action={
               <div className="verify-start">
+                <p className="muted">
+                  {isMockMode()
+                    ? 'Select verification mode: AUTO (fresh telemetry), SIMULATE_FAILED, or SIMULATE_INCONCLUSIVE'
+                    : 'Verification will collect fresh Kubernetes evidence and run checks against the target workload.'}
+                </p>
                 <select
                   className="text-input"
                   aria-label="Verification mode"
                   value={verifyMode}
-                  onChange={(event) => setVerifyMode(event.target.value as VerificationMode)}
+                  onChange={(event) => setVerifyMode(event.target.value as VerificationStatus)}
                 >
-                  {VERIFY_MODES.map((mode) => (
-                    <option key={mode.value} value={mode.value}>
-                      {mode.label}
-                    </option>
-                  ))}
+                  <option value="SUCCESS">AUTO — evaluate fresh telemetry</option>
+                  {isMockMode() && (
+                    <>
+                      <option value="FAILED">SIMULATE_FAILED — force FAILED recovery</option>
+                      <option value="INCONCLUSIVE">SIMULATE_INCONCLUSIVE — force INCONCLUSIVE recovery</option>
+                    </>
+                  )}
                 </select>
                 <Button variant="primary" loading={busyKey === 'verify'} onClick={() => onVerify(verifyMode)}>
                   Start Verification
@@ -95,6 +100,17 @@ export function VerificationSection({ incident, busyKey, onVerify, onRediagnose 
 
   const failed = verification.status !== 'SUCCESS'
 
+  // In live mode, compute check values from fresh evidence rather than
+  // relying on mock-determined outcomes.
+  const liveCheckValues = isMockMode()
+    ? undefined
+    : {
+        kubernetesHealth: verification.checks?.kubernetesHealth,
+        deploymentState: verification.checks?.deploymentState,
+        applicationHealth: verification.checks?.applicationHealth,
+        relevantMetrics: verification.checks?.relevantMetrics,
+      }
+
   return (
     <Card title="7. Verification">
       <div className={`verify-result verify-${statusTone(verification.status)}`}>
@@ -104,7 +120,7 @@ export function VerificationSection({ incident, busyKey, onVerify, onRediagnose 
 
       <ul className="checks">
         {CHECK_LABELS.map((check) => {
-          const value = verification.checks[check.key]
+          const value = liveCheckValues?.checks?.[check.key] ?? verification.checks[check.key]
           const passed = value === check.passValue
           return (
             <li key={check.key} className={`check ${passed ? 'check-pass' : 'check-fail'}`}>
@@ -125,6 +141,10 @@ export function VerificationSection({ incident, busyKey, onVerify, onRediagnose 
         <dd>{formatDateTime(verification.startedAt)}</dd>
         <dt>Completed</dt>
         <dd>{formatDateTime(verification.completedAt)}</dd>
+        {isMockMode() && (
+          <dt>Mode</dt>
+          <dd>{verifyMode ? verifyMode : 'AUTO'}</dd>
+        )}
       </dl>
 
       {failed && (

@@ -1,13 +1,18 @@
+import { motion } from 'framer-motion'
+import { ArrowRight } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth'
 import { Button } from '../components/Button'
 import { NoticeBar } from '../components/NoticeBar'
+import { useToast } from '../components/toast/useToast'
 import { env } from '../config/env'
+import { SpotlightCard } from '../components/ui/SpotlightCard'
 
 export default function LoginPage() {
   const { user, login } = useAuth()
+  const toast = useToast()
   const navigate = useNavigate()
   const location = useLocation()
   const [username, setUsername] = useState('')
@@ -27,9 +32,12 @@ export default function LoginPage() {
     setError(null)
     try {
       await login(username, password)
+      toast.success({ id: 'login-ok', title: 'Signed in', message: `Welcome back, ${username}.` })
       navigate(from, { replace: true })
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Login failed.')
+      const msg = reason instanceof Error ? reason.message : 'Login failed.'
+      setError(msg)
+      toast.error({ id: 'login-fail', title: 'Authentication Failed', message: msg })
     } finally {
       setBusy(false)
     }
@@ -37,7 +45,14 @@ export default function LoginPage() {
 
   return (
     <div className="login-page">
-      <div className="login-card">
+      <div className="varko-aura" aria-hidden="true" />
+      <motion.div
+        initial={{ opacity: 0, y: 14, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.3, ease: 'easeOut' }}
+        style={{ width: '100%', maxWidth: 380, position: 'relative', zIndex: 1 }}
+      >
+        <SpotlightCard className="login-card">
         <div className="brand login-brand">
           <span className="brand-dot" aria-hidden="true" />
           <span className="brand-name">ORBIT</span>
@@ -79,7 +94,14 @@ export default function LoginPage() {
             Mock API in use — demo credentials: <code>operator</code> / <code>orbit</code>
           </p>
         )}
-      </div>
+        <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)', textAlign: 'center' }}>
+          <Link to="/about" className="link" style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span>Why ORBIT? See how it differs from other tools</span>
+            <ArrowRight size={13} aria-hidden="true" />
+          </Link>
+        </div>
+        </SpotlightCard>
+      </motion.div>
     </div>
   )
 }

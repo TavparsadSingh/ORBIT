@@ -1,13 +1,16 @@
 package com.orbit.backend.service;
 
+import com.orbit.backend.config.ClusterTargetProperties;
 import com.orbit.backend.model.*;
 import com.orbit.backend.repository.*;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 @Component
@@ -18,12 +21,13 @@ public class DataInitializer implements ApplicationRunner {
     public static final UUID PAYMENTS_SERVICE_ID = UUID.fromString("00000000-0000-0000-0000-000000000020");
     public static final UUID INVENTORY_SERVICE_ID = UUID.fromString("00000000-0000-0000-0000-000000000030");
 
-    private static final String DEMO_NAMESPACE = "orbit-demo";
+    private final String defaultNamespace;
 
     private final UserRepository userRepository;
     private final ProjectRepository projectRepository;
     private final ServiceRepository serviceRepository;
     private final DeploymentRepository deploymentRepository;
+    private final ClusterTargetRepository clusterTargetRepository;
     private final PasswordEncoder passwordEncoder;
     private final ClusterRuntime clusterRuntime;
 
@@ -32,20 +36,25 @@ public class DataInitializer implements ApplicationRunner {
             ProjectRepository projectRepository,
             ServiceRepository serviceRepository,
             DeploymentRepository deploymentRepository,
+            ClusterTargetRepository clusterTargetRepository,
             PasswordEncoder passwordEncoder,
-            ClusterRuntime clusterRuntime) {
+            ClusterRuntime clusterRuntime,
+            @Value("${orbit.demo.namespace:default}") String defaultNamespace) {
         this.userRepository = userRepository;
         this.projectRepository = projectRepository;
         this.serviceRepository = serviceRepository;
         this.deploymentRepository = deploymentRepository;
+        this.clusterTargetRepository = clusterTargetRepository;
         this.passwordEncoder = passwordEncoder;
         this.clusterRuntime = clusterRuntime;
+        this.defaultNamespace = defaultNamespace;
     }
 
     @Override
     public void run(ApplicationArguments args) {
         seedOperator();
         seedDefaultProject();
+        ensureDefaultClusterTarget();
 
         if (serviceRepository.count() == 0) {
             seedService(ORDERS_SERVICE_ID, "orders-service", "orbit/orders-service:v1.0.0", 2);
@@ -81,9 +90,34 @@ public class DataInitializer implements ApplicationRunner {
         }
     }
 
+    private void ensureDefaultClusterTarget() {
+        if (clusterTargetRepository.findByProjectId(DEFAULT_PROJECT_ID).isEmpty()) {
+            // Create a default cluster target for demo purposes using the configured namespace
+            // Note: This is for demo only; real deployments should create targets via the API
+            ClusterTargetEntity defaultTarget = new ClusterTargetEntity(
+                    UUID.randomUUID(),
+                    DEFAULT_PROJECT_ID,
+                    "default",
+                    "kind-default", // kind context name
+                    "kind-config",  // credential ref (must exist in kubeconfig directory)
+                    "[\"default\"]",
+                    true
+            );
+            clusterTargetRepository.save(defaultTarget);
+        }
+    }
+
     private void seedService(UUID id, String workloadName, String image, int replicas) {
+        UUID targetId = clusterTargetRepository.findByProjectId(DEFAULT_PROJECT_ID)
+                .stream().findFirst()
+                .map(ClusterTargetEntity::getId)
+                .orElse(null);
+
         ServiceEntity service = new ServiceEntity(
-                id, DEFAULT_PROJECT_ID, workloadName, DEMO_NAMESPACE, workloadName, "Deployment", "HEALTHY");
+                id, DEFAULT_PROJECT_ID, workloadName, defaultNamespace, workloadName, "Deployment", "HEALTHY");
+        if (targetId != null) {
+            service.setClusterTargetId(targetId);
+        }
         serviceRepository.save(service);
 
         DeploymentEntity deployment = new DeploymentEntity(
@@ -112,8 +146,8 @@ public class DataInitializer implements ApplicationRunner {
                 service.setWorkloadName(canonicalWorkloadName);
                 changed = true;
             }
-            if (!DEMO_NAMESPACE.equals(service.getNamespace())) {
-                service.setNamespace(DEMO_NAMESPACE);
+            if (!defaultNamespace.equals(service.getNamespace())) {
+                service.setNamespace(defaultNamespace);
                 changed = true;
             }
             if (changed) {

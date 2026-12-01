@@ -9,12 +9,22 @@ import { LiveTelemetryPill } from '../components/LiveTelemetryPill'
 import { LoadingState } from '../components/LoadingState'
 import { UtilizationBar } from '../components/UtilizationBar'
 import { RegisterServiceModal } from '../components/service/RegisterServiceModal'
+import { PageTransition } from '../components/ui/PageTransition'
 import { useAsyncData } from '../hooks/useAsyncData'
 import { useLiveTelemetry } from '../hooks/useLiveTelemetry'
 import { api } from '../services/api'
-import type { IncidentSummary, ServiceDetails } from '../services/api/types'
+import type { IncidentSummary, ServiceDetails, ServiceStatus } from '../services/api/types'
 import { statusTone } from '../utils/status'
 import { isTerminal } from '../utils/workflow'
+
+type ServiceFilter = 'ALL' | 'HEALTHY' | 'DEGRADED' | 'UNHEALTHY'
+
+function matchesServiceFilter(status: ServiceStatus, filter: ServiceFilter): boolean {
+  if (filter === 'ALL') return true
+  if (filter === 'HEALTHY') return status === 'HEALTHY'
+  if (filter === 'DEGRADED') return status === 'DEGRADED'
+  return status === 'UNHEALTHY' || status === 'UNKNOWN'
+}
 
 interface ServicesData {
   projectId: string | null
@@ -40,6 +50,8 @@ export default function ServicesPage() {
   const { data, error, loading, reload } = useAsyncData(loadServices, 'services')
   const [showRegisterModal, setShowRegisterModal] = useState(false)
   const [liveData, setLiveData] = useState<ServicesData | null>(null)
+  const [statusFilter, setStatusFilter] = useState<ServiceFilter>('ALL')
+  const [query, setQuery] = useState('')
   const projectIdRef = useRef<string | null>(null)
   useEffect(() => {
     projectIdRef.current = data?.projectId ?? null
@@ -61,8 +73,19 @@ export default function ServicesPage() {
     if (!isTerminal(incident.status)) activeIncidentByService.set(incident.serviceId, incident)
   }
 
+  const normalizedQuery = query.trim().toLowerCase()
+  const filteredServices = view.services.filter((service) => {
+    if (!matchesServiceFilter(service.status, statusFilter)) return false
+    if (!normalizedQuery) return true
+    return (
+      service.name.toLowerCase().includes(normalizedQuery) ||
+      service.namespace.toLowerCase().includes(normalizedQuery) ||
+      service.deployment.image.toLowerCase().includes(normalizedQuery)
+    )
+  })
+
   return (
-    <div className="page stack">
+    <PageTransition>
       <div className="page-head page-head-row">
         <div>
           <h1>Services</h1>
@@ -82,9 +105,51 @@ export default function ServicesPage() {
         onServiceCreated={reload}
       />
 
+      {view.services.length > 0 && (
+        <div className="filter-bar">
+          <div className="filter-pills" role="group" aria-label="Filter services by health status">
+            {(['ALL', 'HEALTHY', 'DEGRADED', 'UNHEALTHY'] as const).map((key) => (
+              <button
+                key={key}
+                type="button"
+                className={statusFilter === key ? 'filter-pill filter-pill-active' : 'filter-pill'}
+                aria-pressed={statusFilter === key}
+                onClick={() => setStatusFilter(key)}
+              >
+                {key === 'ALL' ? 'All' : key === 'HEALTHY' ? 'Healthy' : key === 'DEGRADED' ? 'Degraded' : 'Unhealthy'}
+              </button>
+            ))}
+          </div>
+          <input
+            type="search"
+            className="input filter-search"
+            placeholder="Search service, namespace, image…"
+            aria-label="Search services"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+      )}
+
       <Card>
         {view.services.length === 0 ? (
           <EmptyState title="No services registered" message="Services appear here once registered with ORBIT." />
+        ) : filteredServices.length === 0 ? (
+          <EmptyState
+            title="No matching services"
+            message="No services match the current status filter or search query."
+            action={
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setStatusFilter('ALL')
+                  setQuery('')
+                }}
+              >
+                Clear filters
+              </Button>
+            }
+          />
         ) : (
           <table className="table table-hover">
             <thead>
@@ -100,7 +165,7 @@ export default function ServicesPage() {
               </tr>
             </thead>
             <tbody>
-              {view.services.map((service) => {
+              {filteredServices.map((service) => {
                 const incident = activeIncidentByService.get(service.id)
                 const restarts = service.restartCount ?? service.health.restartsLastHour
                 return (
@@ -152,6 +217,6 @@ export default function ServicesPage() {
           </table>
         )}
       </Card>
-    </div>
+    </PageTransition>
   )
 }

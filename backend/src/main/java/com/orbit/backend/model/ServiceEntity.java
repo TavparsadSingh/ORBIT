@@ -15,6 +15,9 @@ public class ServiceEntity {
     @Column(name = "project_id", nullable = false)
     private UUID projectId;
 
+    @Column(name = "cluster_target_id")
+    private UUID clusterTargetId;
+
     @Column(name = "name", nullable = false)
     private String name;
 
@@ -26,6 +29,9 @@ public class ServiceEntity {
 
     @Column(name = "workload_kind", nullable = false)
     private String workloadKind;
+
+    @Column(name = "selector_json", columnDefinition = "TEXT")
+    private String selectorJson;
 
     @Column(name = "status", nullable = false)
     private String status = "HEALTHY";
@@ -56,6 +62,9 @@ public class ServiceEntity {
     public UUID getProjectId() { return projectId; }
     public void setProjectId(UUID projectId) { this.projectId = projectId; }
 
+    public UUID getClusterTargetId() { return clusterTargetId; }
+    public void setClusterTargetId(UUID clusterTargetId) { this.clusterTargetId = clusterTargetId; }
+
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
 
@@ -67,6 +76,9 @@ public class ServiceEntity {
 
     public String getWorkloadKind() { return workloadKind; }
     public void setWorkloadKind(String workloadKind) { this.workloadKind = workloadKind; }
+
+    public String getSelectorJson() { return selectorJson; }
+    public void setSelectorJson(String selectorJson) { this.selectorJson = selectorJson; }
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }

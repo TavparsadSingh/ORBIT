@@ -9,7 +9,7 @@ import java.util.Set;
  * Pluggable cluster execution and evidence collection interface.
  * Implemented by:
  * - {@link ClusterRuntimeService} / SimulatedClusterRuntime: in-JVM stateful simulation for testing and demos
- * - {@link KubernetesClusterAdapter}: real Kubernetes controller invoking bounded kubectl/API in orbit-demo
+ * - {@link KubernetesClusterAdapter}: real Kubernetes controller invoking bounded kubectl/API in registered namespaces
  */
 public interface ClusterRuntime {
 

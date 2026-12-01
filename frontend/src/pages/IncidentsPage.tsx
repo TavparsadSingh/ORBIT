@@ -7,11 +7,22 @@ import { EmptyState } from '../components/EmptyState'
 import { ErrorState } from '../components/ErrorState'
 import { LoadingState } from '../components/LoadingState'
 import { NewIncidentModal } from '../components/incident/NewIncidentModal'
+import { PageTransition } from '../components/ui/PageTransition'
 import { useAsyncData } from '../hooks/useAsyncData'
 import { api } from '../services/api'
-import type { IncidentSummary } from '../services/api/types'
+import type { IncidentState, IncidentSummary } from '../services/api/types'
 import { formatDateTime } from '../utils/format'
 import { statusTone } from '../utils/status'
+import { isTerminal } from '../utils/workflow'
+
+type IncidentFilter = 'ALL' | 'ACTIVE' | 'RESOLVED' | 'FAILED'
+
+function matchesIncidentFilter(status: IncidentState, filter: IncidentFilter): boolean {
+  if (filter === 'ALL') return true
+  if (filter === 'ACTIVE') return !isTerminal(status)
+  if (filter === 'RESOLVED') return status === 'RESOLVED' || status === 'SUCCESS'
+  return status === 'FAILED' || status === 'REJECTED' || status === 'INCONCLUSIVE'
+}
 
 async function loadIncidents(): Promise<IncidentSummary[]> {
   const projects = await api.getProjects()
@@ -24,13 +35,26 @@ async function loadIncidents(): Promise<IncidentSummary[]> {
 export default function IncidentsPage() {
   const { data, error, loading, reload } = useAsyncData(loadIncidents, 'incidents')
   const [showNewModal, setShowNewModal] = useState(false)
+  const [statusFilter, setStatusFilter] = useState<IncidentFilter>('ALL')
+  const [query, setQuery] = useState('')
 
   if (loading && !data) return <LoadingState message="Loading incidents…" />
   if (error) return <ErrorState error={error} onRetry={reload} />
   if (!data) return null
 
+  const normalizedQuery = query.trim().toLowerCase()
+  const filtered = data.filter((incident) => {
+    if (!matchesIncidentFilter(incident.status, statusFilter)) return false
+    if (!normalizedQuery) return true
+    return (
+      incident.id.toLowerCase().includes(normalizedQuery) ||
+      incident.serviceName.toLowerCase().includes(normalizedQuery) ||
+      incident.failureType.toLowerCase().includes(normalizedQuery)
+    )
+  })
+
   return (
-    <div className="page stack">
+    <PageTransition>
       <div className="page-head page-head-row">
         <div>
           <h1>Incidents</h1>
@@ -46,11 +70,53 @@ export default function IncidentsPage() {
         onClose={() => setShowNewModal(false)}
       />
 
+      {data.length > 0 && (
+        <div className="filter-bar">
+          <div className="filter-pills" role="group" aria-label="Filter incidents by status">
+            {(['ALL', 'ACTIVE', 'RESOLVED', 'FAILED'] as const).map((key) => (
+              <button
+                key={key}
+                type="button"
+                className={statusFilter === key ? 'filter-pill filter-pill-active' : 'filter-pill'}
+                aria-pressed={statusFilter === key}
+                onClick={() => setStatusFilter(key)}
+              >
+                {key === 'ALL' ? 'All' : key === 'ACTIVE' ? 'Active' : key === 'RESOLVED' ? 'Resolved' : 'Failed / Rejected'}
+              </button>
+            ))}
+          </div>
+          <input
+            type="search"
+            className="input filter-search"
+            placeholder="Search ID, service, failure…"
+            aria-label="Search incidents"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+      )}
+
       <Card>
         {data.length === 0 ? (
           <EmptyState
             title="No incidents"
             message="Investigations created from a service page appear here."
+          />
+        ) : filtered.length === 0 ? (
+          <EmptyState
+            title="No matching incidents"
+            message="No incidents match the current filter or search query."
+            action={
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setStatusFilter('ALL')
+                  setQuery('')
+                }}
+              >
+                Clear filters
+              </Button>
+            }
           />
         ) : (
           <table className="table table-hover">
@@ -66,7 +132,7 @@ export default function IncidentsPage() {
               </tr>
             </thead>
             <tbody>
-              {data.map((incident) => (
+              {filtered.map((incident) => (
                 <tr key={incident.id}>
                   <td>
                     <Link to={`/incidents/${incident.id}`}>{incident.id}</Link>
@@ -87,6 +153,6 @@ export default function IncidentsPage() {
           </table>
         )}
       </Card>
-    </div>
+    </PageTransition>
   )
 }

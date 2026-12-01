@@ -1,6 +1,6 @@
 # ORBIT Quantitative Baseline Evaluation Report
 
-**Generated:** 2026-11-18T16:27:51Z  
+**Generated:** 2026-11-19T08:52:36Z  
 **Evaluation Mode:** `standalone`  
 **Trials per Scenario:** 10 ($N = 10 \times 5 = 50$ total runs per system)  
 **Evaluated Systems:**

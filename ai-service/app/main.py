@@ -2,8 +2,10 @@
 
 Provides:
   - GET  /ai/v1/health: Service status.
+  - GET  /ai/v1/providers: List available AI providers and models.
   - POST /ai/v1/intent: Natural language operational query parser.
   - POST /ai/v1/diagnose: 4-node LangGraph diagnosis and remediation planner with injection defense.
+  - POST /ai/v1/agent/chat: Conversational agent chat endpoint.
 """
 
 import re
@@ -42,6 +44,40 @@ class HealthResponse(BaseModel):
     version: str = "0.1.0"
     model: str = "qwen2.5-coder:7b"
     ollamaReachable: bool = False
+
+
+class ProviderModel(BaseModel):
+    id: str
+    name: str
+    type: str  # "ollama", "openai", "anthropic", etc.
+    models: List[str]
+    defaultModel: Optional[str] = None
+    available: bool = True
+
+
+class ProvidersResponse(BaseModel):
+    providers: List[ProviderModel]
+    defaultProvider: Optional[str] = None
+
+
+class ChatMessage(BaseModel):
+    role: str  # "user", "assistant", "system"
+    content: str
+
+
+class ChatRequest(BaseModel):
+    messages: List[ChatMessage]
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    temperature: Optional[float] = 0.7
+    maxTokens: Optional[int] = 2048
+
+
+class ChatResponse(BaseModel):
+    message: ChatMessage
+    modelUsed: str
+    providerUsed: str
+    usage: Optional[Dict[str, int]] = None
 
 
 class IntentRequest(BaseModel):
@@ -108,6 +144,86 @@ def health_check():
         version="0.1.0",
         model=OLLAMA_MODEL,
         ollamaReachable=is_reachable,
+    )
+
+
+@app.get("/ai/v1/providers", response_model=ProvidersResponse)
+def list_providers():
+    """List available AI providers and their models."""
+    is_reachable, _ = check_ollama_status(timeout_seconds=2.0)
+    
+    providers = [
+        ProviderModel(
+            id="ollama",
+            name="Ollama (Local)",
+            type="ollama",
+            models=[OLLAMA_MODEL, "llama3.1:8b", "mistral:7b", "codellama:7b"],
+            defaultModel=OLLAMA_MODEL,
+            available=is_reachable,
+        ),
+        ProviderModel(
+            id="openai",
+            name="OpenAI",
+            type="openai",
+            models=["gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo"],
+            defaultModel="gpt-4o-mini",
+            available=False,  # Requires API key configuration
+        ),
+        ProviderModel(
+            id="anthropic",
+            name="Anthropic",
+            type="anthropic",
+            models=["claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022", "claude-3-opus-20240229"],
+            defaultModel="claude-3-5-sonnet-20241022",
+            available=False,  # Requires API key configuration
+        ),
+    ]
+    
+    return ProvidersResponse(
+        providers=providers,
+        defaultProvider="ollama" if is_reachable else None,
+    )
+
+
+@app.post("/ai/v1/agent/chat", response_model=ChatResponse)
+def agent_chat(req: ChatRequest):
+    """Conversational agent chat endpoint for interactive operational assistance."""
+    # Determine provider and model
+    provider = req.provider or "ollama"
+    model = req.model or OLLAMA_MODEL
+    
+    if provider != "ollama":
+        raise HTTPException(
+            status_code=501,
+            detail=f"Provider '{provider}' not yet implemented. Only 'ollama' is currently supported."
+        )
+    
+    # Check Ollama reachability
+    is_reachable, _ = check_ollama_status(timeout_seconds=2.0)
+    if not is_reachable:
+        raise HTTPException(
+            status_code=503,
+            detail="Ollama service is not reachable. Please ensure Ollama is running with the required model."
+        )
+    
+    # Build conversation for LLM
+    from app.llm import run_llm_chat
+    
+    try:
+        response_content = run_llm_chat(
+            messages=[{"role": msg.role, "content": msg.content} for msg in req.messages],
+            model=model,
+            temperature=req.temperature,
+            max_tokens=req.maxTokens,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Chat generation failed: {str(e)}")
+    
+    return ChatResponse(
+        message=ChatMessage(role="assistant", content=response_content),
+        modelUsed=model,
+        providerUsed="ollama",
+        usage={"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},  # Placeholder
     )
 
 

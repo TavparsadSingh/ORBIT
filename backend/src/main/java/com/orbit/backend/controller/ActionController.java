@@ -108,6 +108,11 @@ public class ActionController {
 
         // Security check: Must be APPROVED
         if (!"APPROVED".equalsIgnoreCase(a.getStatus())) {
+            if (Set.of("EXECUTING", "EXECUTED", "VERIFIED", "FAILED", "INCONCLUSIVE")
+                    .contains(a.getStatus() == null ? "" : a.getStatus().toUpperCase(Locale.ROOT))) {
+                throw new ApiException("ACTION_ALREADY_CLAIMED",
+                        "This action has already been claimed and cannot be replayed.", HttpStatus.CONFLICT);
+            }
             throw new ApiException(
                     "APPROVAL_REQUIRED",
                     "Action has not been approved by an authorized human operator.",
@@ -143,6 +148,9 @@ public class ActionController {
         }
 
         String serviceIdStr = a.getTargetServiceId().toString();
+
+        // Commit a single-use claim before crossing the database/runtime boundary.
+        actionTransitionService.claimExecution(a.getId(), user).throwIfFailed();
 
         // Execute controlled tool against ClusterRuntime
         try {

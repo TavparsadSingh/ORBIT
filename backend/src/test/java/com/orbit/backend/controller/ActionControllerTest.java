@@ -11,6 +11,7 @@ import com.orbit.backend.service.ActionTransitionService;
 import com.orbit.backend.service.PolicyEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -377,6 +378,91 @@ class ActionControllerTest {
                 () -> controller.executeAction("action-" + actionId, request));
 
         assertEquals("APPROVAL_REQUIRED", ex.getCode());
+        verifyNoInteractions(clusterRuntime);
+    }
+
+    @Test
+    void executeActionClaimConflictPreventsRuntimeMutation() {
+        UUID actionId = UUID.randomUUID();
+        UUID incidentId = UUID.randomUUID();
+        UUID serviceId = UUID.randomUUID();
+        ActionEntity action = new ActionEntity(actionId, incidentId, UUID.randomUUID(),
+                "RESTART", serviceId, "{}", "reason", "MEDIUM",
+                true, "APPROVED", "PASSED", "allowed", "healthy");
+        ApprovalEntity approval = new ApprovalEntity(UUID.randomUUID(), actionId, incidentId);
+        approval.setDecision("APPROVED");
+        ServiceEntity service = new ServiceEntity(serviceId, UUID.randomUUID(),
+                "orders", "orbit-demo", "orders-service", "Deployment", "HEALTHY");
+        when(actionRepository.findById(actionId)).thenReturn(Optional.of(action));
+        when(approvalRepository.findByActionId(actionId)).thenReturn(Optional.of(approval));
+        when(incidentRepository.findById(incidentId)).thenReturn(Optional.empty());
+        when(serviceRepository.findById(serviceId)).thenReturn(Optional.of(service));
+        when(actionTransitionService.fingerprintMatches(approval, action, service)).thenReturn(true);
+        when(policyEngine.evaluatePolicy(eq("RESTART"), anyMap()))
+                .thenReturn(new PolicyEngine.PolicyResult("PASSED", true, "allowed"));
+        when(actionTransitionService.claimExecution(eq(actionId), any(UserEntity.class)))
+                .thenReturn(new ActionTransitionService.TransitionOutcome(null, null, null,
+                        "ACTION_ALREADY_CLAIMED", "already claimed", org.springframework.http.HttpStatus.CONFLICT));
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> createController().executeAction("action-" + actionId, operatorRequest()));
+
+        assertEquals("ACTION_ALREADY_CLAIMED", ex.getCode());
+        assertEquals(409, ex.getStatus().value());
+        verify(actionTransitionService).claimExecution(eq(actionId), any(UserEntity.class));
+        verifyNoInteractions(clusterRuntime);
+    }
+
+    @Test
+    void executeActionClaimsBeforeRuntimeAndPersistsCompletionAfterward() {
+        UUID actionId = UUID.randomUUID();
+        UUID incidentId = UUID.randomUUID();
+        UUID serviceId = UUID.randomUUID();
+        ActionEntity action = new ActionEntity(actionId, incidentId, UUID.randomUUID(),
+                "RESTART", serviceId, "{}", "reason", "MEDIUM",
+                true, "APPROVED", "PASSED", "allowed", "healthy");
+        ApprovalEntity approval = new ApprovalEntity(UUID.randomUUID(), actionId, incidentId);
+        approval.setDecision("APPROVED");
+        ServiceEntity service = new ServiceEntity(serviceId, UUID.randomUUID(),
+                "orders", "orbit-demo", "orders-service", "Deployment", "HEALTHY");
+        IncidentEntity incident = new IncidentEntity(incidentId, "INC-100", UUID.randomUUID(), serviceId,
+                "OPERATOR", "CrashLoopBackOff", "test", "APPROVED");
+        when(actionRepository.findById(actionId)).thenReturn(Optional.of(action));
+        when(approvalRepository.findByActionId(actionId)).thenReturn(Optional.of(approval));
+        when(incidentRepository.findById(incidentId)).thenReturn(Optional.of(incident));
+        when(serviceRepository.findById(serviceId)).thenReturn(Optional.of(service));
+        when(actionTransitionService.fingerprintMatches(approval, action, service)).thenReturn(true);
+        when(policyEngine.evaluatePolicy(eq("RESTART"), anyMap()))
+                .thenReturn(new PolicyEngine.PolicyResult("PASSED", true, "allowed"));
+        when(actionTransitionService.claimExecution(eq(actionId), any(UserEntity.class)))
+                .thenReturn(new ActionTransitionService.TransitionOutcome(null, action, incident, null, null, null));
+        when(actionTransitionService.markExecuted(eq(action), any(UserEntity.class))).thenAnswer(invocation -> {
+            action.setStatus("EXECUTED");
+            return new ActionTransitionService.TransitionOutcome(null, action, incident, null, null, null);
+        });
+
+        var response = createController().executeAction("action-" + actionId, operatorRequest());
+
+        assertEquals(200, response.getStatusCode().value());
+        InOrder ordered = inOrder(actionTransitionService, clusterRuntime);
+        ordered.verify(actionTransitionService).claimExecution(eq(actionId), any(UserEntity.class));
+        ordered.verify(clusterRuntime).executeRestart(serviceId.toString());
+        ordered.verify(actionTransitionService).markExecuted(eq(action), any(UserEntity.class));
+    }
+
+    @Test
+    void verifyActionRejectsExecutingActionBeforeRuntimeRead() {
+        UUID actionId = UUID.randomUUID();
+        ActionEntity action = new ActionEntity(actionId, UUID.randomUUID(), UUID.randomUUID(),
+                "RESTART", UUID.randomUUID(), "{}", "reason", "MEDIUM",
+                true, "EXECUTING", "PASSED", "allowed", "healthy");
+        when(actionRepository.findById(actionId)).thenReturn(Optional.of(action));
+
+        ApiException ex = assertThrows(ApiException.class,
+                () -> createController().verifyAction("action-" + actionId, Collections.emptyMap(), operatorRequest()));
+
+        assertEquals("ACTION_NOT_EXECUTED", ex.getCode());
+        assertEquals(409, ex.getStatus().value());
         verifyNoInteractions(clusterRuntime);
     }
 

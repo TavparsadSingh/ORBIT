@@ -12,4 +12,6 @@ import java.util.UUID;
 public interface ServiceRepository extends JpaRepository<ServiceEntity, UUID> {
     List<ServiceEntity> findByProjectId(UUID projectId);
     Optional<ServiceEntity> findByName(String name);
+    List<ServiceEntity> findByClusterTargetId(UUID clusterTargetId);
+    Optional<ServiceEntity> findByProjectIdAndName(UUID projectId, String name);
 }

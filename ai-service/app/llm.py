@@ -310,3 +310,53 @@ def run_llm_diagnosis(
     except Exception as e:
         logger.warning(f"Ollama diagnosis execution failed ({e}), falling back to deterministic rule engine.")
         return None
+
+
+# --- Conversational Agent Chat ---
+
+CHAT_SYSTEM_PROMPT = """You are ORBIT's operational AI assistant, helping operators diagnose and remediate Kubernetes incidents.
+You are knowledgeable about Kubernetes operations, the ORBIT platform, and the three allow-listed remediation tools:
+- restart_service: Restarts a deployment's pods (for transient issues)
+- rollback_deployment: Rolls back to a previous deployment revision (for post-deploy failures)
+- scale_service: Scales replicas up or down (1-5) for OOM or latency issues
+
+Provide helpful, concise responses grounded in operational best practices. Never suggest actions outside the allow-listed tools.
+If asked about specific incidents, ask for the incident ID or evidence to provide grounded analysis.
+"""
+
+def run_llm_chat(
+    messages: List[Dict[str, str]],
+    model: str,
+    temperature: float = 0.7,
+    max_tokens: int = 2048,
+) -> str:
+    """Execute conversational chat via Ollama."""
+    if not OLLAMA_ENABLED:
+        raise RuntimeError("Ollama is not enabled")
+
+    try:
+        reachable, _ = check_ollama_status(timeout_seconds=2.0)
+        if not reachable:
+            raise RuntimeError("Ollama service is not reachable")
+
+        from langchain_ollama import ChatOllama
+        
+        chat_llm = ChatOllama(
+            model=model,
+            base_url=OLLAMA_BASE_URL,
+            temperature=temperature,
+            num_ctx=4096,
+            num_predict=max_tokens,
+        )
+
+        # Convert messages to langchain format
+        formatted_messages = [("system", CHAT_SYSTEM_PROMPT)]
+        for msg in messages:
+            formatted_messages.append((msg["role"], msg["content"]))
+
+        response = chat_llm.invoke(formatted_messages)
+        return response.content if hasattr(response, "content") else str(response)
+
+    except Exception as e:
+        logger.error(f"Ollama chat failed: {e}")
+        raise RuntimeError(f"Chat generation failed: {e}")

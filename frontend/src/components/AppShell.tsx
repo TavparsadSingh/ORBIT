@@ -1,18 +1,39 @@
-import { useState } from 'react'
+import { Bot } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth'
 import { env } from '../config/env'
+import { resetDemoState } from '../services/mock/mockApi'
+import { useTheme } from '../theme/useTheme'
+import { AskOrbitDrawer } from './AskOrbitDrawer'
+import { RotateCredentialsModal } from './auth/RotateCredentialsModal'
 import { Button } from './Button'
 import { NoticeBar } from './NoticeBar'
-import { resetDemoState } from '../services/mock/mockApi'
-import { RotateCredentialsModal } from './auth/RotateCredentialsModal'
-import { useTheme } from '../theme/useTheme'
+import { useToast } from './toast/useToast'
 
 export function AppShell() {
   const { user, logout } = useAuth()
   const { theme, toggleTheme } = useTheme()
+  const toast = useToast()
   const navigate = useNavigate()
   const [resetNotice, setResetNotice] = useState<string | null>(null)
+  const [askOpen, setAskOpen] = useState(false)
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      const tag = target?.tagName?.toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setAskOpen((prev) => !prev)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   const handleLogout = () => {
     logout()
@@ -21,7 +42,9 @@ export function AppShell() {
 
   const handleResetDemo = () => {
     resetDemoState()
-    setResetNotice('Demo state reset: clean seed state (INC-001..INC-004) restored.')
+    const msg = 'Demo state reset: clean seed state (INC-001..INC-004) restored.'
+    setResetNotice(msg)
+    toast.info({ id: 'demo-reset', title: 'Demo State Reset', message: msg })
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('orbit:demo-reset'))
     }
@@ -48,8 +71,21 @@ export function AppShell() {
           <NavLink to="/evaluation" className={({ isActive }) => (isActive ? 'navlink navlink-active' : 'navlink')}>
             Evaluation Lab
           </NavLink>
+          <NavLink to="/about" className={({ isActive }) => (isActive ? 'navlink navlink-active' : 'navlink')}>
+            About
+          </NavLink>
         </nav>
         <div className="topbar-right">
+          <button
+            type="button"
+            className="btn btn-ai"
+            onClick={() => setAskOpen(true)}
+            title="Ask ORBIT AI about cluster crashes, health, or pending approvals (Ctrl+K)"
+          >
+            <Bot size={15} aria-hidden="true" />
+            <span>Ask ORBIT</span>
+            <span className="kbd">⌘K</span>
+          </button>
           <button
             type="button"
             className="theme-toggle"
@@ -101,6 +137,7 @@ export function AppShell() {
         )}
         <Outlet />
       </main>
+      <AskOrbitDrawer open={askOpen} onClose={() => setAskOpen(false)} />
       <footer className="footer">
         ORBIT Phase 1 — evidence-grounded diagnosis → human approval → controlled recovery → verification.
       </footer>

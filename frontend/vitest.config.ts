@@ -5,6 +5,7 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: 'node',
+    setupFiles: ['src/testSetup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
     // Pin timezone so date-format assertions are deterministic on any machine.
     env: { TZ: 'UTC' },

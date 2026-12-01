@@ -1,6 +1,7 @@
 package com.orbit.backend.dto;
 
 import java.util.List;
+import java.util.Map;
 import com.orbit.backend.service.ServiceHealthSnapshot;
 
 public class ProjectServiceDto {
@@ -208,22 +209,38 @@ public class ProjectServiceDto {
 
     public static class RegisterServiceRequest {
         private String name;
+        private String targetId;
         private String namespace;
+        private String workloadName;
+        private String workloadKind = "Deployment";
+        private Map<String, String> selector;
         private String image;
         private int replicas = 1;
 
         public RegisterServiceRequest() {}
-        public RegisterServiceRequest(String name, String namespace, String image, int replicas) {
+        public RegisterServiceRequest(String name, String targetId, String namespace, String workloadName, String workloadKind, Map<String, String> selector, String image, int replicas) {
             this.name = name;
+            this.targetId = targetId;
             this.namespace = namespace;
+            this.workloadName = workloadName;
+            this.workloadKind = workloadKind;
+            this.selector = selector;
             this.image = image;
             this.replicas = replicas;
         }
 
         public String getName() { return name; }
         public void setName(String name) { this.name = name; }
+        public String getTargetId() { return targetId; }
+        public void setTargetId(String targetId) { this.targetId = targetId; }
         public String getNamespace() { return namespace; }
         public void setNamespace(String namespace) { this.namespace = namespace; }
+        public String getWorkloadName() { return workloadName; }
+        public void setWorkloadName(String workloadName) { this.workloadName = workloadName; }
+        public String getWorkloadKind() { return workloadKind; }
+        public void setWorkloadKind(String workloadKind) { this.workloadKind = workloadKind; }
+        public Map<String, String> getSelector() { return selector; }
+        public void setSelector(Map<String, String> selector) { this.selector = selector; }
         public String getImage() { return image; }
         public void setImage(String image) { this.image = image; }
         public int getReplicas() { return replicas; }

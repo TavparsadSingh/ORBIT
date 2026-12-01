@@ -76,8 +76,8 @@ public class IncidentController {
 
         List<IncidentDto.IncidentSummary> summaries = incidents.stream().map(inc -> {
             ServiceEntity svc = serviceRepository.findById(inc.getServiceId()).orElse(null);
-            String svcName = (svc != null) ? svc.getName() : "orders";
-            String namespace = (svc != null) ? svc.getNamespace() : "orbit-demo";
+            String svcName = (svc != null) ? svc.getName() : "unknown-service";
+            String namespace = (svc != null) ? svc.getNamespace() : "default";
             return new IncidentDto.IncidentSummary(
                     inc.getIncidentNumber(),
                     inc.getServiceId().toString(),
@@ -98,8 +98,8 @@ public class IncidentController {
     public ResponseEntity<IncidentDto.FullIncidentDto> getIncident(@PathVariable String incidentId) {
         IncidentEntity inc = findIncident(incidentId);
         ServiceEntity svc = serviceRepository.findById(inc.getServiceId()).orElse(null);
-        String svcName = (svc != null) ? svc.getName() : "orders";
-        String namespace = (svc != null) ? svc.getNamespace() : "orbit-demo";
+        String svcName = (svc != null) ? svc.getName() : "unknown-service";
+        String namespace = (svc != null) ? svc.getNamespace() : "default";
 
         IncidentDto.FullIncidentDto dto = new IncidentDto.FullIncidentDto();
         dto.setId(inc.getIncidentNumber());

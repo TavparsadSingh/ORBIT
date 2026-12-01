@@ -1,3 +1,4 @@
+import { motion } from 'framer-motion'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge } from '../components/Badge'
@@ -7,6 +8,8 @@ import { EmptyState } from '../components/EmptyState'
 import { ErrorState } from '../components/ErrorState'
 import { LiveTelemetryPill } from '../components/LiveTelemetryPill'
 import { LoadingState } from '../components/LoadingState'
+import { SystemHealthStrip } from '../components/SystemHealthStrip'
+import { useToast } from '../components/toast/useToast'
 import { UtilizationBar } from '../components/UtilizationBar'
 import { NewIncidentModal } from '../components/incident/NewIncidentModal'
 import { RegisterServiceModal } from '../components/service/RegisterServiceModal'
@@ -16,8 +19,8 @@ import { useLiveTelemetry } from '../hooks/useLiveTelemetry'
 import { api } from '../services/api'
 import type { Approval, Incident, IncidentSummary, ServiceSummary } from '../services/api/types'
 import { formatDateTime } from '../utils/format'
-import { statusTone } from '../utils/status'
-import { actionLabel, currentStageName, isTerminal, verificationLabel } from '../utils/workflow'
+import { statusTone, isMockMode } from '../utils/workflow'
+import { isMockMode as isMockModeUtils } from '../utils/mockMode'
 
 interface DashboardData {
   projectId: string | null
@@ -81,19 +84,62 @@ async function loadDashboard(): Promise<DashboardData> {
 /** UI §5 — counts, service health, active incident, recent actions/outcomes. */
 export default function DashboardPage() {
   const { data, error, loading, reload } = useAsyncData(loadDashboard, 'dashboard')
+  const toast = useToast()
   const [showNewModal, setShowNewModal] = useState(false)
   const [showRegisterModal, setShowRegisterModal] = useState(false)
   const [liveServices, setLiveServices] = useState<ServiceSummary[] | null>(null)
+  const [telemetryError, setTelemetryError] = useState(false)
+  const [apiStatus, setApiStatus] = useState<'UP' | 'DOWN' | 'CHECKING'>('UP')
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null)
+  const hadTelemetryErrorRef = useRef(false)
   const projectIdRef = useRef<string | null>(null)
   useEffect(() => {
     projectIdRef.current = data?.projectId ?? null
   }, [data?.projectId])
 
+  useEffect(() => {
+    if (typeof api.getHealth !== 'function') return
+    let active = true
+    api.getHealth()
+      .then((res) => {
+        if (active) setApiStatus(res.status === 'UP' ? 'UP' : 'DOWN')
+      })
+      .catch(() => {
+        if (active) setApiStatus('DOWN')
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
   const liveSync = useLiveTelemetry(async () => {
     const projectId = projectIdRef.current
     if (!projectId) return
-    const response = await api.getServices(projectId)
-    setLiveServices(response.services)
+    try {
+      const response = await api.getServices(projectId)
+      setLiveServices(response.services)
+      setTelemetryError(false)
+      setApiStatus('UP')
+      setLastSyncedAt(new Date().toLocaleTimeString())
+      hadTelemetryErrorRef.current = false
+    } catch {
+      setLiveServices((current) => (current ?? data?.services ?? []).map((service) => ({
+        ...service,
+        status: 'UNKNOWN',
+        stale: true,
+        reason: 'Health refresh failed',
+      })))
+      setTelemetryError(true)
+      setApiStatus('DOWN')
+      if (!hadTelemetryErrorRef.current) {
+        hadTelemetryErrorRef.current = true
+        toast.error({
+          id: 'telemetry-refresh-failed',
+          title: 'Telemetry Refresh Failed',
+          message: 'Unable to reach control plane for live service metrics. Retrying automatically.',
+        })
+      }
+    }
   })
 
   if (loading && !data) return <LoadingState message="Loading dashboard…" />
@@ -101,15 +147,31 @@ export default function DashboardPage() {
   if (!data) return null
 
   const { summaries, approvals, recentActions, recentVerifications, projectId } = data
-  const services = liveServices ?? data.services
+  const services = (liveServices ?? data.services).map((service) => ({
+    ...service,
+    status: displayServiceStatus(service),
+    // Show evidence freshness and source in live mode.
+    isEvidenceFresh: !service.stale && service.observedAt !== null,
+    sourceDisplay: isMockModeUtils()
+      ? service.source ?? 'Source unknown'
+      : service.source === 'KUBERNETES'
+        ? 'Kubernetes (live)'
+        : service.source ?? 'Source unknown',
+  }))
   const active = summaries.filter((summary) => !isTerminal(summary.status))
   const healthy = services.filter((service) => service.status === 'HEALTHY').length
   const degraded = services.filter((service) => service.status === 'DEGRADED').length
   const unhealthy = services.filter((service) => service.status === 'UNHEALTHY').length
+  const unknown = services.filter((service) => service.status === 'UNKNOWN').length
   const focus = active[0]
 
   return (
-    <div className="page stack">
+    <motion.div
+      className="page stack"
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.25, ease: 'easeOut' }}
+    >
       <div className="page-head page-head-row">
         <div>
           <h1>Dashboard</h1>
@@ -125,6 +187,14 @@ export default function DashboardPage() {
           </Button>
         </div>
       </div>
+
+      <SystemHealthStrip
+        apiStatus={apiStatus}
+        services={services}
+        telemetryPaused={!liveSync.live}
+        telemetryError={telemetryError}
+        lastSyncedAt={lastSyncedAt}
+      />
 
       <RegisterServiceModal
         isOpen={showRegisterModal}
@@ -155,27 +225,47 @@ export default function DashboardPage() {
                   <li key={service.id} className="service-list-item">
                     <Link to={`/services/${service.id}`}>{service.name}</Link>
                     <span className="muted">{service.namespace}</span>
+                    <span className="muted">{service.source === 'SIMULATOR' ? 'Simulated' : service.source ?? 'Source unknown'}</span>
                     <div className="service-live-metrics">
                       <UtilizationBar
                         label="CPU"
-                        value={service.cpuPercent ?? 0}
+                        value={service.cpuPercent}
                         max={100}
-                        text={`${service.cpuPercent ?? 0}%`}
+                        text={service.cpuPercent == null ? 'Unavailable' : `${service.cpuPercent}%`}
                       />
                       <UtilizationBar
                         label="MEM"
-                        value={service.memoryUsageMb ?? 0}
-                        max={service.memoryLimitMb ?? 512}
-                        text={`${service.memoryUsageMb ?? 0}/${service.memoryLimitMb ?? 512} MB`}
+                        value={service.memoryUsageMb}
+                        max={service.memoryLimitMb}
+                        text={service.memoryUsageMb == null || service.memoryLimitMb == null
+                          ? 'Unavailable'
+                          : `${service.memoryUsageMb}/${service.memoryLimitMb} MB`}
                       />
                     </div>
                     <Badge tone={statusTone(service.status)}>{service.status}</Badge>
+                    <span className="muted">
+                      {service.observedAt ? `Observed ${formatDateTime(service.observedAt)}` : 'No successful observation'}
+                    </span>
+                    {service.isEvidenceFresh && (
+                      <span className="muted">
+                        {service.sourceDisplay}
+                      </span>
+                    )}
+                    {!service.isEvidenceFresh && service.stale && (
+                      <span className="muted" style={{ color: 'var(--danger)' }}>
+                        Stale evidence — last refresh failed
+                      </span>
+                    )}
+                    {(service.status === 'UNKNOWN' || service.reason) && (
+                      <span className="muted">{service.reason ?? 'Health is unavailable or expired.'}</span>
+                    )}
                   </li>
                 ))}
               </ul>
               <p className="muted">
-                {healthy} healthy · {degraded} degraded · {unhealthy} unhealthy
+                {healthy} healthy · {degraded} degraded · {unhealthy} unhealthy · {unknown} unknown
               </p>
+              {telemetryError && <p role="alert">Health refresh failed. Current service states are unknown.</p>}
             </>
           )}
         </Card>
@@ -284,6 +374,6 @@ export default function DashboardPage() {
       <Card title="Workflow">
         <WorkflowLegend />
       </Card>
-    </div>
+    </motion.div>
   )
 }

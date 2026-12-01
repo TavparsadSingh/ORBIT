@@ -1,5 +1,6 @@
 package com.orbit.backend.controller;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orbit.backend.dto.ApiException;
 import com.orbit.backend.dto.ProjectServiceDto;
 import com.orbit.backend.model.*;
@@ -23,29 +24,32 @@ public class ServiceController {
     private final DeploymentRepository deploymentRepository;
     private final IncidentRepository incidentRepository;
     private final AuditLogRepository auditLogRepository;
+    private final ClusterTargetRepository clusterTargetRepository;
     private final ClusterRuntime clusterRuntime;
-    private static final String ALLOWED_NAMESPACE = "orbit-demo";
+    private final ObjectMapper objectMapper;
 
     public ServiceController(
             ServiceRepository serviceRepository,
             DeploymentRepository deploymentRepository,
             IncidentRepository incidentRepository,
             AuditLogRepository auditLogRepository,
-            ClusterRuntime clusterRuntime) {
+            ClusterTargetRepository clusterTargetRepository,
+            ClusterRuntime clusterRuntime,
+            ObjectMapper objectMapper) {
         this.serviceRepository = serviceRepository;
         this.deploymentRepository = deploymentRepository;
         this.incidentRepository = incidentRepository;
         this.auditLogRepository = auditLogRepository;
+        this.clusterTargetRepository = clusterTargetRepository;
         this.clusterRuntime = clusterRuntime;
+        this.objectMapper = objectMapper;
     }
 
     @GetMapping("/projects/{projectId}/services")
     public ResponseEntity<ProjectServiceDto.ServiceListResponse> listServices(@PathVariable String projectId) {
         UUID pId = parseUuid(projectId);
         List<ServiceEntity> services = serviceRepository.findByProjectId(pId);
-        if (services.isEmpty()) {
-            services = serviceRepository.findAll();
-        }
+        // No fallback to all services - return only project services
 
         List<ProjectServiceDto.ServiceSummaryDto> dtos = services.stream()
                 .map(s -> new ProjectServiceDto.ServiceSummaryDto(
@@ -120,27 +124,122 @@ public class ServiceController {
         }
 
         UUID pId = parseUuid(projectId);
-        UUID sId = UUID.randomUUID();
-        String name = req.getName().trim().toLowerCase().replaceAll("[^a-z0-9-]", "-");
-        String namespace = (req.getNamespace() != null && !req.getNamespace().trim().isEmpty())
-                ? req.getNamespace().trim() : ALLOWED_NAMESPACE;
-        if (!ALLOWED_NAMESPACE.equals(namespace)) {
-            throw new ApiException("INVALID_PARAMETERS", "Services are restricted to namespace " + ALLOWED_NAMESPACE + ".", HttpStatus.BAD_REQUEST);
+
+        // Validate targetId
+        if (req.getTargetId() == null || req.getTargetId().trim().isEmpty()) {
+            throw new ApiException("INVALID_PARAMETERS", "Target ID is required for service registration.", HttpStatus.BAD_REQUEST);
         }
+        UUID targetId = parseUuid(req.getTargetId().trim());
+
+        ClusterTargetEntity target = clusterTargetRepository.findById(targetId)
+                .orElseThrow(() -> new ApiException("NOT_FOUND", "Cluster target not found.", HttpStatus.NOT_FOUND));
+
+        if (!target.getProjectId().equals(pId)) {
+            throw new ApiException("FORBIDDEN", "Target does not belong to this project.", HttpStatus.FORBIDDEN);
+        }
+
+        if (!target.isEnabled()) {
+            throw new ApiException("TARGET_DISABLED", "Cluster target is not enabled.", HttpStatus.FORBIDDEN);
+        }
+
+        String name = req.getName().trim().toLowerCase().replaceAll("[^a-z0-9-]", "-");
+
+        // Use namespace from request or target's allowed namespaces
+        String namespace = (req.getNamespace() != null && !req.getNamespace().trim().isEmpty())
+                ? req.getNamespace().trim() : target.getAllowedNamespacesJson().replace("[", "").replace("]", "").replace("\"", "").split(",")[0].trim();
+
+        // Validate namespace is in target's allowed namespaces
+        List<String> allowedNamespaces = parseJsonArray(target.getAllowedNamespacesJson());
+        if (!allowedNamespaces.contains(namespace)) {
+            throw new ApiException("INVALID_PARAMETERS", "Namespace '" + namespace + "' is not allowed for this target.", HttpStatus.BAD_REQUEST);
+        }
+
+        String workloadName = (req.getWorkloadName() != null && !req.getWorkloadName().trim().isEmpty())
+                ? req.getWorkloadName().trim() : name;
+
+        String workloadKind = (req.getWorkloadKind() != null && !req.getWorkloadKind().trim().isEmpty())
+                ? req.getWorkloadKind().trim() : "Deployment";
+
+        if (!"Deployment".equalsIgnoreCase(workloadKind)) {
+            throw new ApiException("INVALID_PARAMETERS", "Only Deployment workload kind is supported.", HttpStatus.BAD_REQUEST);
+        }
+
+        // Validate selector
+        Map<String, String> selector = req.getSelector();
+        if (selector == null || selector.isEmpty()) {
+            throw new ApiException("INVALID_PARAMETERS", "Selector (matchLabels) is required.", HttpStatus.BAD_REQUEST);
+        }
+        if (selector.size() > 32) {
+            throw new ApiException("INVALID_PARAMETERS", "Selector cannot have more than 32 label pairs.", HttpStatus.BAD_REQUEST);
+        }
+        for (Map.Entry<String, String> entry : selector.entrySet()) {
+            if (!isValidLabelKey(entry.getKey()) || !isValidLabelValue(entry.getValue())) {
+                throw new ApiException("INVALID_PARAMETERS", "Invalid label key or value in selector.", HttpStatus.BAD_REQUEST);
+            }
+        }
+        String selectorJson;
+        try {
+            selectorJson = objectMapper.writeValueAsString(selector);
+        } catch (Exception e) {
+            throw new ApiException("INVALID_PARAMETERS", "Selector serialization failed.", HttpStatus.BAD_REQUEST);
+        }
+
         String image = (req.getImage() != null && !req.getImage().trim().isEmpty()) ? req.getImage().trim() : "registry.orbit.internal/" + name + ":v1.0";
         int replicas = Math.max(1, req.getReplicas());
 
-        // Kubernetes object name and app label both use the service name, matching
-        // infrastructure/k8s/deployments.yaml.
-        ServiceEntity s = new ServiceEntity(sId, pId, name, namespace, name, "Deployment", "UNKNOWN");
+        UUID sId = UUID.randomUUID();
+        ServiceEntity s = new ServiceEntity(sId, pId, name, namespace, workloadName, workloadKind, "UNKNOWN");
+        s.setClusterTargetId(targetId);
+        s.setSelectorJson(selectorJson);
         serviceRepository.save(s);
 
         DeploymentEntity d = new DeploymentEntity(UUID.randomUUID(), sId, 1, null, image, replicas, replicas);
         deploymentRepository.save(d);
 
-        clusterRuntime.registerWorkload(sId.toString(), name, name, namespace, image, replicas);
+        clusterRuntime.registerWorkload(sId.toString(), name, workloadName, namespace, image, replicas);
 
         return getService(sId.toString());
+    }
+
+    private boolean isValidLabelKey(String key) {
+        // Kubernetes label key: optional prefix/name, max 253 chars total, prefix DNS subdomain
+        if (key == null || key.isEmpty() || key.length() > 253) return false;
+        if (key.contains("/")) {
+            String[] parts = key.split("/", 2);
+            if (!isValidDnsSubdomain(parts[0]) || !isValidLabelName(parts[1])) return false;
+        } else {
+            if (!isValidLabelName(key)) return false;
+        }
+        return true;
+    }
+
+    private boolean isValidLabelValue(String value) {
+        // Kubernetes label value: max 63 chars, alphanumeric, -, _, .
+        return value != null && value.length() <= 63 && value.matches("^[-_a-zA-Z0-9.]*$");
+    }
+
+    private boolean isValidDnsSubdomain(String subdomain) {
+        return subdomain != null && subdomain.length() <= 253 && subdomain.matches("^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$");
+    }
+
+    private boolean isValidLabelName(String name) {
+        return name != null && name.length() <= 63 && name.matches("^[a-zA-Z0-9]([-_a-zA-Z0-9]*[a-zA-Z0-9])?$");
+    }
+
+    private List<String> parseJsonArray(String json) {
+        if (json == null || json.isBlank() || json.equals("[]")) {
+            return List.of();
+        }
+        String trimmed = json.trim();
+        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+            String inner = trimmed.substring(1, trimmed.length() - 1).trim();
+            if (inner.isEmpty()) return List.of();
+            return List.of(inner.split("\\s*,\\s*")).stream()
+                    .map(s -> s.replace("\"", "").replace("'", "").trim())
+                    .filter(s -> !s.isEmpty())
+                    .collect(Collectors.toList());
+        }
+        return List.of();
     }
 
     @PostMapping("/services/{serviceId}/inject-fault")

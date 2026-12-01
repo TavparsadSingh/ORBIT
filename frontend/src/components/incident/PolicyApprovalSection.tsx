@@ -7,7 +7,6 @@ import type { Incident } from '../../services/api/types'
 import { formatDateTime } from '../../utils/format'
 import { statusTone } from '../../utils/status'
 import { actionLabel } from '../../utils/workflow'
-import { setMockActionPolicy } from '../../services/mock/mockApi'
 
 interface PolicyApprovalSectionProps {
   incident: Incident
@@ -21,30 +20,15 @@ interface PolicyApprovalSectionProps {
  * UI §14 (policy check visible before approval) + §15 (explicit Approve /
  * Reject controls). The block must never imply the recommendation is
  * authorized — execution stays blocked until a human decides.
+ * 
+ * Live mode: policy result comes from the backend; mock-toggle controls
+ * are disabled. Mock mode preserves explicit policy demonstration.
  */
 export function PolicyApprovalSection({ incident, busyKey, onApprove, onReject, onPolicyChange }: PolicyApprovalSectionProps) {
   const [comment, setComment] = useState('')
   const action = incident.action
   const approval = incident.approval
   const isBlocked = action?.policy.result === 'BLOCKED'
-
-  const toggleGuardrail = () => {
-    if (!action) return
-    if (isBlocked) {
-      setMockActionPolicy(
-        action.id,
-        'PASSED',
-        'PASSED — allow-listed action; parameters within cluster safe bounds (1–5 replicas).',
-      )
-    } else {
-      setMockActionPolicy(
-        action.id,
-        'BLOCKED',
-        'BLOCKED by cluster safety policy: Requested replica count (25) exceeds maximum safe threshold (5). System fails closed.',
-      )
-    }
-    onPolicyChange?.()
-  }
 
   const submit = (decision: 'approve' | 'reject') => {
     if (decision === 'approve' && isBlocked) return
@@ -98,30 +82,49 @@ export function PolicyApprovalSection({ incident, busyKey, onApprove, onReject, 
         A recommendation is not authorization — the action stays blocked until a human operator approves it.
       </p>
 
-      <div className="guardrail-box">
-        <div className="guardrail-head">
-          <span>Policy Guardrail Demonstration (Cluster Boundary Rule)</span>
-          <Badge tone={isBlocked ? 'danger' : 'ok'}>
-            {isBlocked ? 'POLICY: BLOCKED' : 'POLICY: PASSED'}
-          </Badge>
+      {!isMockMode() ? (
+        <div className="guardrail-box">
+          <div className="guardrail-head">
+            <span>Policy Guardrail (Live Mode)</span>
+            <Badge tone={isBlocked ? 'danger' : 'ok'}>
+              {isBlocked ? 'POLICY: BLOCKED' : 'POLICY: PASSED'}
+            </Badge>
+          </div>
+          <p className="muted" style={{ fontSize: '12.5px', margin: 0 }}>
+            Live policy evaluation from Kubernetes cluster evidence.
+          </p>
+          <div className="guardrail-actions">
+            <Button disabled variant={isBlocked ? 'secondary' : 'danger'}>
+              <span className="muted">Policy guardrail is active in live mode</span>
+            </Button>
+          </div>
         </div>
-        <p className="muted" style={{ fontSize: '12.5px', margin: 0 }}>
-          Test ORBIT&apos;s fail-closed boundary: Requesting <code>scale_service</code> with 25 replicas (safe bound: 1–5).
-        </p>
-        <div className="guardrail-actions">
-          <Button
-            variant={isBlocked ? 'secondary' : 'danger'}
-            onClick={toggleGuardrail}
-          >
-            {isBlocked ? 'Reset to Safe Bound (3 replicas)' : 'Test Policy Guardrail (Request 25 Replicas)'}
-          </Button>
-          <span style={{ fontSize: '12px', color: isBlocked ? 'var(--danger)' : 'var(--text-muted)' }}>
-            {isBlocked
-              ? 'Guardrail active: Reasoning is not authorization. System fails closed.'
-              : 'Cluster safety policy: maximum allowable replicas = 5.'}
-          </span>
+      ) : (
+        <div className="guardrail-box">
+          <div className="guardrail-head">
+            <span>Policy Guardrail Demonstration (Cluster Boundary Rule)</span>
+            <Badge tone={isBlocked ? 'danger' : 'ok'}>
+              {isBlocked ? 'POLICY: BLOCKED' : 'POLICY: PASSED'}
+            </Badge>
+          </div>
+          <p className="muted" style={{ fontSize: '12.5px', margin: 0 }}>
+            Test ORBIT&apos;s fail-closed boundary: Requesting <code>scale_service</code> with 25 replicas (safe bound: 1–5).
+          </p>
+          <div className="guardrail-actions">
+            <Button
+              variant={isBlocked ? 'secondary' : 'danger'}
+              onClick={() => toggleGuardrail()}
+            >
+              {isBlocked ? 'Reset to Safe Bound (3 replicas)' : 'Test Policy Guardrail (Request 25 Replicas)'}
+            </Button>
+            <span style={{ fontSize: '12px', color: isBlocked ? 'var(--danger)' : 'var(--text-muted)' }}>
+              {isBlocked
+                ? 'Guardrail active: Reasoning is not authorization. System fails closed.'
+                : 'Cluster safety policy: maximum allowable replicas = 5.'}
+            </span>
+          </div>
         </div>
-      </div>
+      )}
 
       {!approval ? (
         <EmptyState title="No approval requested" message="An approval request is created together with the recommendation." />
@@ -178,7 +181,6 @@ export function PolicyApprovalSection({ incident, busyKey, onApprove, onReject, 
             <dd>{approval.comment ?? '—'}</dd>
           </dl>
         </div>
-      )}
     </Card>
   )
 }

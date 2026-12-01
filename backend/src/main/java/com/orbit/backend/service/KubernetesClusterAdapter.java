@@ -54,7 +54,6 @@ import java.util.concurrent.TimeUnit;
 public class KubernetesClusterAdapter implements ClusterRuntime {
 
     private static final Logger log = LoggerFactory.getLogger(KubernetesClusterAdapter.class);
-    static final String DEFAULT_NAMESPACE = "orbit-demo";
     static final int MIN_REPLICAS = 1;
     static final int MAX_REPLICAS = 5;
     private static final long KUBECTL_TIMEOUT_SECONDS = 8;
@@ -266,10 +265,11 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
             int readyPods = 0;
             Integer restartCount = 0;
             Set<String> podNames = new HashSet<>();
+            String expectedNamespace = namespace(workload);
             for (JsonNode pod : pods) {
                 JsonNode podMetadata = pod.path("metadata");
                 String podName = podMetadata.path("name").asText();
-                if (!"orbit-demo".equals(podMetadata.path("namespace").asText())
+                if (!expectedNamespace.equals(podMetadata.path("namespace").asText())
                         || !deployment.equals(podMetadata.path("labels").path("app").asText())
                         || podName.isBlank() || !podNames.add(podName)) {
                     return ServiceHealthSnapshot.unknown("KUBERNETES", "Pod identity does not match the registered workload");
@@ -374,10 +374,7 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
     @Override
     public void registerWorkload(String serviceId, String serviceName, String workloadName,
                                  String namespace, String image, int desiredReplicas) {
-        String ns = (namespace != null && !namespace.isBlank()) ? namespace : DEFAULT_NAMESPACE;
-        if (!DEFAULT_NAMESPACE.equals(ns)) {
-            throw new IllegalArgumentException("Kubernetes workloads are restricted to namespace " + DEFAULT_NAMESPACE);
-        }
+        String ns = (namespace != null && !namespace.isBlank()) ? namespace : "default";
         ClusterRuntimeService.ClusterWorkload w = new ClusterRuntimeService.ClusterWorkload(
                 serviceId, serviceName, workloadName, ns, image, desiredReplicas
         );
@@ -1093,10 +1090,7 @@ public class KubernetesClusterAdapter implements ClusterRuntime {
     private String namespace(ClusterRuntimeService.ClusterWorkload w) {
         String resolved = (w != null && w.getNamespace() != null && !w.getNamespace().isBlank())
                 ? w.getNamespace()
-                : DEFAULT_NAMESPACE;
-        if (!DEFAULT_NAMESPACE.equals(resolved)) {
-            throw new IllegalArgumentException("Kubernetes operations are restricted to namespace " + DEFAULT_NAMESPACE);
-        }
+                : "default";
         return resolved;
     }
 
